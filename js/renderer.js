@@ -719,14 +719,402 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
   return parts.join("\n");
 }
 
+export function getCanvasSize(state) {
+  return state?.layoutType === "slo_cross" ? { w: 1600, h: 1020 } : { w: W, h: H };
+}
+
+function calloutBox(x, y, text, fontSize, fontFamily, textColor, bg, borderColor, lwPx, valign = "top", rx = 3) {
+  const lines = String(text ?? "").split("\n");
+  const maxLen = Math.max(...lines.map((l) => l.length), 6);
+  const w = maxLen * fontSize * 0.565 + 22;
+  const h = lines.length * fontSize * 1.24 + 14;
+  const topY = valign === "top" ? y : valign === "bottom" ? y - h : y - h / 2;
+  const cy = topY + h / 2;
+  return {
+    x: x - w / 2,
+    y: topY,
+    w,
+    h,
+    svg: `<rect x="${fmt(x - w / 2)}" y="${fmt(topY)}" width="${fmt(w)}" height="${fmt(h)}" rx="${fmt(rx)}" fill="${bg}" stroke="${borderColor}" stroke-width="${fmt(lwPx)}"/>
+    ${multilineText({ x, y: cy, text, fontSize, fontFamily, fontWeight: "700", fill: textColor, lineHeight: 1.22 })}`,
+  };
+}
+
+function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, previewShape = null, marqueeBox = null) {
+  const CW = 1600;
+  const CH = 1020;
+  const selectedSet = normalizeSelectedSet(selectedIds);
+  const c = state.colors;
+  const L = state.layers;
+  const st = state.style;
+  const t = state.text;
+  const off = state.offsets || {};
+  const shapes = Array.isArray(state.shapes) ? state.shapes : [];
+  const allShapesForDefs = previewShape ? [...shapes, previewShape] : shapes;
+
+  const fs = (pt) => pt * PT * (st.fontScale ?? 1);
+  const lw = (pt) => pt * PT * (st.strokeScale ?? 1);
+  const r = st.cornerRadius ?? 0;
+  const sans = st.fontSans || "Arial, Helvetica, sans-serif";
+  const serif = st.fontSerif || "'Times New Roman', Georgia, serif";
+  const dx = (k) => off[k]?.dx ?? 0;
+  const dy = (k) => off[k]?.dy ?? 0;
+
+  const cx0 = 845;
+  const cy0 = 525;
+  const lx0 = 455;
+  const rx0 = 1235;
+
+  // Shifted node geometries
+  const disp = { x: 56 + dx("disposition"), y: 447 + dy("disposition"), w: 185, h: 156 };
+  disp.cx = disp.x + disp.w / 2;
+  disp.cy = disp.y + disp.h / 2;
+  disp.right = disp.x + disp.w;
+
+  const lPole = { cx: lx0 + dx("leftPole"), cy: cy0 + dy("leftPole"), w: 248, h: 144 };
+  lPole.x = lPole.cx - lPole.w / 2;
+  lPole.y = lPole.cy - lPole.h / 2;
+  lPole.right = lPole.cx + lPole.w / 2;
+  lPole.bottom = lPole.cy + lPole.h / 2;
+
+  const rPole = { cx: rx0 + dx("rightPole"), cy: cy0 + dy("rightPole"), w: 248, h: 144 };
+  rPole.x = rPole.cx - rPole.w / 2;
+  rPole.y = rPole.cy - rPole.h / 2;
+  rPole.right = rPole.cx + rPole.w / 2;
+  rPole.bottom = rPole.cy + rPole.h / 2;
+
+  const core = { cx: cx0 + dx("core"), cy: cy0 + dy("core"), rArc: 118, rInner: 101 };
+
+  const learn = { x: cx0 - 156 + dx("learnersInner"), y: 304 + dy("learnersInner"), w: 312, h: 70 };
+  learn.cx = learn.x + learn.w / 2;
+  learn.cy = learn.y + learn.h / 2;
+  learn.right = learn.x + learn.w;
+  learn.bottom = learn.y + learn.h;
+
+  const skills = { x: cx0 - 160 + dx("skillsOuter"), y: 142 + dy("skillsOuter"), w: 320, h: 84 };
+  skills.cx = skills.x + skills.w / 2;
+  skills.bottom = skills.y + skills.h;
+
+  const exp = { x: cx0 - 156 + dx("expertsInner"), y: 676 + dy("expertsInner"), w: 312, h: 70 };
+  exp.cx = exp.x + exp.w / 2;
+  exp.cy = exp.y + exp.h / 2;
+  exp.right = exp.x + exp.w;
+  exp.bottom = exp.y + exp.h;
+
+  const know = { x: cx0 - 160 + dx("knowledgeOuter"), y: 824 + dy("knowledgeOuter"), w: 320, h: 84 };
+  know.cx = know.x + know.w / 2;
+
+  const mScale = Math.max(0.75, Math.min(1.4, st.strokeScale ?? 1));
+  const defs = `<defs>
+    ${markerDef("arr-duoc", c.duocPrimary, mScale * 1.15)}
+    ${markerDef("arr-duoc-sm", c.duocPrimary, mScale * 0.92)}
+    ${markerDef("arr-duoc-start", c.duocPrimary, mScale * 0.88)}
+    ${markerDef("arr-obsidian", c.obsidian, mScale * 1.0)}
+    ${markerDef("arr-obsidian-sm", c.obsidian, mScale * 0.88)}
+    ${shapeMarkerDefs(allShapesForDefs, c)}
+    <marker id="arr-duoc-rev" viewBox="0 0 12 10" refX="1.8" refY="5" markerWidth="${fmt(10 * mScale)}" markerHeight="${fmt(10 * mScale)}" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M11,0.8 L0.8,5 L11,9.2 Z" fill="${c.duocPrimary}"/>
+    </marker>
+  </defs>`;
+
+  const parts = [defs];
+
+  // Background
+  if (!st.transparentBg) {
+    parts.push(`<rect x="0" y="0" width="${CW}" height="${CH}" fill="${c.canvasBg || "#FFFFFF"}"/>`);
+  }
+
+  // Optional editor grid
+  if (L.snapGrid && !isExport) {
+    const lines = [];
+    for (let x = 40; x < CW; x += 40) lines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${CH}" stroke="${c.duocPrimary}" stroke-width="0.6" opacity="0.16"/>`);
+    for (let y = 40; y < CH; y += 40) lines.push(`<line x1="0" y1="${y}" x2="${CW}" y2="${y}" stroke="${c.duocPrimary}" stroke-width="0.6" opacity="0.16"/>`);
+    parts.push(`<g pointer-events="none">${lines.join("")}</g>`);
+  }
+
+  // 1. Header
+  if (L.header) {
+    const sel = !isExport && hasSel(selectedSet, "header") ? selectionRing(40, 20, 1520, 92, 6, c.duocPrimary) : "";
+    parts.push(`<g data-node="header" class="clickable">
+      ${sel}
+      ${multilineText({ x: 45, y: 42, text: t.title, fontSize: fs(14.6), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
+      <line x1="45" y1="72" x2="1555" y2="72" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.0))}"/>
+      ${multilineText({ x: 45, y: 98, text: t.subtitle, fontSize: fs(8.0), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, anchor: "start" })}
+    </g>`);
+  }
+
+  // 2. Background Double-Cross Bands
+  if (L.horizontalBand) {
+    parts.push(`<rect x="45" y="${fmt(cy0 - 92)}" width="1510" height="184" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.2))}" stroke-dasharray="${dash([4, 3], st)}"/>`);
+  }
+  if (L.verticalBand !== false) {
+    parts.push(`<rect x="${fmt(cx0 - 182)}" y="135" width="364" height="780" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.2))}" stroke-dasharray="${dash([4, 3], st)}"/>`);
+  }
+  if (L.horizontalBand && L.verticalBand !== false) {
+    parts.push(`<rect x="${fmt(cx0 - 182)}" y="${fmt(cy0 - 92)}" width="364" height="184" fill="${st.transparentBg ? "transparent" : (c.canvasBg || "#FFFFFF")}" pointer-events="none"/>`);
+  }
+
+  // 2b. Custom Shapes BACK layer
+  if (L.shapes !== false && shapes.length > 0) {
+    const backShapes = shapes.filter((s) => s.zLayer === "back");
+    if (backShapes.length > 0) {
+      parts.push(`<g data-layer="shapes-back">${backShapes.map((s) => renderCustomShape(s, c, sans, selectedSet, isExport, false)).join("\n")}</g>`);
+    }
+  }
+
+  // 3. Symmetrical Dotted Ovals
+  if (L.ovals) {
+    const sel = !isExport && hasSel(selectedSet, "ovals") ? selectionRing(lx0 - 160, cy0 - 240, 320, 480, 12, c.obsidian) : "";
+    parts.push(`<g data-node="ovals" class="clickable">
+      ${sel}
+      <ellipse cx="${fmt(lPole.cx)}" cy="${fmt(lPole.cy)}" rx="157.5" ry="237.5" fill="${c.canvasBg || "#FFFFFF"}" fill-opacity="0.92" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3, 2.5], st)}"/>
+      <ellipse cx="${fmt(rPole.cx)}" cy="${fmt(rPole.cy)}" rx="157.5" ry="237.5" fill="${c.canvasBg || "#FFFFFF"}" fill-opacity="0.92" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3, 2.5], st)}"/>
+    </g>`);
+  }
+
+  // 4. Orthogonal Dotted Callout Connectors & Cards (1–4)
+  if (L.callouts !== false) {
+    // (1) Bottom-Right: Experts -> Post-verbal
+    if (L.callout1 !== false && L.expertsInner !== false && L.rightPole !== false) {
+      const box = calloutBox((exp.right + rPole.cx) / 2 - 15 + dx("callout1"), 745 + dy("callout1"), t.callout1, fs(5.75), sans, c.obsidian, c.canvasBg || "#FFFFFF", c.lineMuted, lw(0.85), "top", Math.min(r, 6));
+      const sel = !isExport && hasSel(selectedSet, "callout1") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.obsidian) : "";
+      parts.push(`<g pointer-events="none">
+        <path d="M ${fmt(exp.right)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.bottom + 8)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}" stroke-dasharray="${dash([3, 2], st)}"/>
+        <line x1="${fmt(rPole.cx)}" y1="${fmt(rPole.bottom + 24)}" x2="${fmt(rPole.cx)}" y2="${fmt(rPole.bottom + 4)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.7))}" marker-end="url(#arr-obsidian-sm)"/>
+      </g>
+      <g data-node="callout1" data-drag="callout1" class="draggable">${sel}${box.svg}</g>`);
+    }
+    // (2) Bottom-Left: Experts -> Pre-verbal
+    if (L.callout2 !== false && L.expertsInner !== false && L.leftPole !== false) {
+      const box = calloutBox((exp.x + lPole.cx) / 2 + 15 + dx("callout2"), 745 + dy("callout2"), t.callout2, fs(5.75), sans, c.obsidian, c.canvasBg || "#FFFFFF", c.lineMuted, lw(0.85), "top", Math.min(r, 6));
+      const sel = !isExport && hasSel(selectedSet, "callout2") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.obsidian) : "";
+      parts.push(`<g pointer-events="none">
+        <path d="M ${fmt(exp.x)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.bottom + 8)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}" stroke-dasharray="${dash([3, 2], st)}"/>
+        <line x1="${fmt(lPole.cx)}" y1="${fmt(lPole.bottom + 24)}" x2="${fmt(lPole.cx)}" y2="${fmt(lPole.bottom + 4)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.7))}" marker-end="url(#arr-obsidian-sm)"/>
+      </g>
+      <g data-node="callout2" data-drag="callout2" class="draggable">${sel}${box.svg}</g>`);
+    }
+    // (3) Top-Left: Learners -> Pre-verbal
+    if (L.callout3 !== false && L.learnersInner !== false && L.leftPole !== false) {
+      const box = calloutBox((learn.x + lPole.cx) / 2 + 15 + dx("callout3"), 308 + dy("callout3"), t.callout3, fs(5.75), sans, c.duocPrimary, c.tint1, c.duocPrimary, lw(0.9), "bottom", Math.min(r, 6));
+      const sel = !isExport && hasSel(selectedSet, "callout3") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.duocPrimary) : "";
+      parts.push(`<g pointer-events="none">
+        <path d="M ${fmt(learn.x)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.y - 8)}" fill="none" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.6))}" stroke-dasharray="${dash([3, 2], st)}"/>
+        <line x1="${fmt(lPole.cx)}" y1="${fmt(lPole.y - 24)}" x2="${fmt(lPole.cx)}" y2="${fmt(lPole.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-duoc-sm)"/>
+      </g>
+      <g data-node="callout3" data-drag="callout3" class="draggable">${sel}${box.svg}</g>`);
+    }
+    // (4) Top-Right: Learners -> Post-verbal
+    if (L.callout4 !== false && L.learnersInner !== false && L.rightPole !== false) {
+      const box = calloutBox((learn.right + rPole.cx) / 2 - 15 + dx("callout4"), 308 + dy("callout4"), t.callout4, fs(5.75), sans, c.duocPrimary, c.tint1, c.duocPrimary, lw(0.9), "bottom", Math.min(r, 6));
+      const sel = !isExport && hasSel(selectedSet, "callout4") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.duocPrimary) : "";
+      parts.push(`<g pointer-events="none">
+        <path d="M ${fmt(learn.right)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.y - 8)}" fill="none" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.6))}" stroke-dasharray="${dash([3, 2], st)}"/>
+        <line x1="${fmt(rPole.cx)}" y1="${fmt(rPole.y - 24)}" x2="${fmt(rPole.cx)}" y2="${fmt(rPole.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-duoc-sm)"/>
+      </g>
+      <g data-node="callout4" data-drag="callout4" class="draggable">${sel}${box.svg}</g>`);
+    }
+  }
+
+  // 5. Horizontal Flow Arrows
+  if (L.disposition !== false && L.leftPole !== false) {
+    parts.push(`<line x1="${fmt(disp.right + 3)}" y1="${fmt(disp.cy)}" x2="${fmt(lPole.x - 4)}" y2="${fmt(lPole.cy)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-obsidian)" pointer-events="none"/>`);
+  }
+  if (L.coreArcs && L.leftPole !== false) {
+    parts.push(`<line x1="${fmt(lPole.right + 3)}" y1="${fmt(lPole.cy)}" x2="${fmt(core.cx - core.rArc - 10)}" y2="${fmt(core.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.3))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`);
+  }
+  if (L.coreArcs && L.rightPole !== false) {
+    parts.push(`<line x1="${fmt(core.cx + core.rArc + 10)}" y1="${fmt(core.cy)}" x2="${fmt(rPole.x - 4)}" y2="${fmt(rPole.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.3))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`);
+  }
+
+  // 6. Leftmost Anchor: Disposition
+  if (L.disposition !== false) {
+    const sel = !isExport && hasSel(selectedSet, "disposition") ? selectionRing(disp.x, disp.y, disp.w, disp.h, r, c.obsidian) : "";
+    parts.push(`<g data-node="disposition" data-drag="disposition" class="draggable">
+      ${sel}
+      <rect x="${fmt(disp.x)}" y="${fmt(disp.y)}" width="${fmt(disp.w)}" height="${fmt(disp.h)}" rx="${fmt(r)}" fill="${c.canvasBg || "#FFFFFF"}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.3))}"/>
+      <rect x="${fmt(disp.x)}" y="${fmt(disp.y)}" width="${fmt(disp.w)}" height="42" rx="${fmt(Math.min(r, 8))}" fill="${c.obsidian}"/>
+      ${r > 2 ? `<rect x="${fmt(disp.x)}" y="${fmt(disp.y + 28)}" width="${fmt(disp.w)}" height="14" fill="${c.obsidian}"/>` : ""}
+      ${multilineText({ x: disp.cx, y: disp.y + 21, text: t.dispTitle, fontSize: fs(7.2), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: disp.cx, y: disp.y + 99, text: t.dispBody, fontSize: fs(5.9), fontFamily: sans, fill: c.obsidian, lineHeight: 1.26 })}
+    </g>`);
+  }
+
+  // 7. Left & Right Oval Core Boxes
+  if (L.leftPole !== false) {
+    const sel = !isExport && hasSel(selectedSet, "leftPole") ? selectionRing(lPole.x, lPole.y, lPole.w, lPole.h, r, c.duocS) : "";
+    parts.push(`<g data-node="leftPole" data-drag="leftPole" class="draggable">
+      ${sel}
+      <rect x="${fmt(lPole.x)}" y="${fmt(lPole.y)}" width="${fmt(lPole.w)}" height="${fmt(lPole.h)}" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocS}" stroke-width="${fmt(lw(1.4))}"/>
+      <rect x="${fmt(lPole.x)}" y="${fmt(lPole.y)}" width="${fmt(lPole.w)}" height="42" rx="${fmt(Math.min(r, 8))}" fill="${c.duocS}"/>
+      ${r > 2 ? `<rect x="${fmt(lPole.x)}" y="${fmt(lPole.y + 28)}" width="${fmt(lPole.w)}" height="14" fill="${c.duocS}"/>` : ""}
+      ${multilineText({ x: lPole.cx, y: lPole.y + 21, text: t.leftTitle, fontSize: fs(7.25), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: lPole.cx, y: lPole.y + 93, text: t.leftBody, fontSize: fs(5.8), fontFamily: sans, fill: c.obsidian, lineHeight: 1.30 })}
+    </g>`);
+  }
+
+  if (L.rightPole !== false) {
+    const sel = !isExport && hasSel(selectedSet, "rightPole") ? selectionRing(rPole.x, rPole.y, rPole.w, rPole.h, r, c.obsidian) : "";
+    parts.push(`<g data-node="rightPole" data-drag="rightPole" class="draggable">
+      ${sel}
+      <rect x="${fmt(rPole.x)}" y="${fmt(rPole.y)}" width="${fmt(rPole.w)}" height="${fmt(rPole.h)}" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.4))}"/>
+      <rect x="${fmt(rPole.x)}" y="${fmt(rPole.y)}" width="${fmt(rPole.w)}" height="42" rx="${fmt(Math.min(r, 8))}" fill="${c.obsidian}"/>
+      ${r > 2 ? `<rect x="${fmt(rPole.x)}" y="${fmt(rPole.y + 28)}" width="${fmt(rPole.w)}" height="14" fill="${c.obsidian}"/>` : ""}
+      ${multilineText({ x: rPole.cx, y: rPole.y + 21, text: t.rightTitle, fontSize: fs(7.25), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: rPole.cx, y: rPole.y + 93, text: t.rightBody, fontSize: fs(5.8), fontFamily: sans, fill: c.obsidian, lineHeight: 1.30 })}
+    </g>`);
+  }
+
+  // 8. Central Rotating Core (Solid Magenta Circle)
+  if (L.coreArcs) {
+    const sel = !isExport && hasSel(selectedSet, "core") ? `<circle cx="${fmt(core.cx)}" cy="${fmt(core.cy)}" r="${fmt(core.rArc + 14)}" fill="none" stroke="${c.duocPrimary}" stroke-width="2.4" stroke-dasharray="7,4" opacity="0.92" pointer-events="none"/>` : "";
+    parts.push(`<g data-node="core" data-drag="core" class="draggable">
+      ${sel}
+      <path d="${arcPath(core.cx, core.cy, core.rArc, 162, 18)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-obsidian)"/>
+      <path d="${arcPath(core.cx, core.cy, core.rArc, 342, 198)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-obsidian)"/>
+      <circle cx="${fmt(core.cx)}" cy="${fmt(core.cy)}" r="${fmt(core.rInner)}" fill="${c.duocPrimary}" stroke="#FFFFFF" stroke-width="${fmt(lw(2.8))}"/>
+      ${multilineText({ x: core.cx, y: core.cy - 44, text: t.coreTop, fontSize: fs(6.6), fontFamily: sans, fill: "#FCE7F3" })}
+      ${multilineText({ x: core.cx, y: core.cy - 14, text: t.coreMain, fontSize: fs(10.1), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: core.cx, y: core.cy + 36, text: t.coreSub, fontSize: fs(5.7), fontFamily: sans, fill: "#FFFFFF", lineHeight: 1.22 })}
+    </g>`);
+  }
+
+  // 9. Vertical Bidirectional Arrows (Core <-> Learners / Experts)
+  if (L.coreArcs && L.learnersInner !== false) {
+    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy - core.rArc - 4)}" x2="${fmt(learn.cx)}" y2="${fmt(learn.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.7))}" marker-start="url(#arr-duoc-rev)" marker-end="url(#arr-duoc-sm)" pointer-events="none"/>`);
+  }
+  if (L.coreArcs && L.expertsInner !== false) {
+    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy + core.rArc + 4)}" x2="${fmt(exp.cx)}" y2="${fmt(exp.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.7))}" marker-start="url(#arr-duoc-rev)" marker-end="url(#arr-duoc-sm)" pointer-events="none"/>`);
+  }
+
+  // 10. Inner Actor Boxes: Learners (Top) & Experts (Bottom)
+  if (L.learnersInner !== false) {
+    const sel = !isExport && hasSel(selectedSet, "learnersInner") ? selectionRing(learn.x, learn.y, learn.w, learn.h, r, c.duocS) : "";
+    parts.push(`<g data-node="learnersInner" data-drag="learnersInner" class="draggable">
+      ${sel}
+      <rect x="${fmt(learn.x)}" y="${fmt(learn.y)}" width="${fmt(learn.w)}" height="${fmt(learn.h)}" rx="${fmt(r)}" fill="${c.duocS}" stroke="#FFFFFF" stroke-width="${fmt(lw(1.6))}"/>
+      ${multilineText({ x: learn.cx, y: learn.y + 25, text: t.learnersTitle, fontSize: fs(6.8), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: learn.cx, y: learn.y + 52, text: t.learnersSub, fontSize: fs(5.25), fontFamily: sans, fontStyle: "italic", fill: "#F8FAFC" })}
+    </g>`);
+  }
+  if (L.expertsInner !== false) {
+    const sel = !isExport && hasSel(selectedSet, "expertsInner") ? selectionRing(exp.x, exp.y, exp.w, exp.h, r, c.duocS) : "";
+    parts.push(`<g data-node="expertsInner" data-drag="expertsInner" class="draggable">
+      ${sel}
+      <rect x="${fmt(exp.x)}" y="${fmt(exp.y)}" width="${fmt(exp.w)}" height="${fmt(exp.h)}" rx="${fmt(r)}" fill="${c.duocS}" stroke="#FFFFFF" stroke-width="${fmt(lw(1.6))}"/>
+      ${multilineText({ x: exp.cx, y: exp.y + 25, text: t.expertsTitle, fontSize: fs(6.8), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: exp.cx, y: exp.y + 52, text: t.expertsSub, fontSize: fs(5.25), fontFamily: sans, fontStyle: "italic", fill: "#F8FAFC" })}
+    </g>`);
+  }
+
+  // 11. Outer Outcome Boxes: Skills (Top) & Knowledge (Bottom)
+  if (L.skillsOuter !== false) {
+    const arrowUp = L.learnersInner !== false
+      ? `<line x1="${fmt(learn.cx)}" y1="${fmt(learn.y - 3)}" x2="${fmt(skills.cx)}" y2="${fmt(skills.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.5))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`
+      : "";
+    const sel = !isExport && hasSel(selectedSet, "skillsOuter") ? selectionRing(skills.x, skills.y, skills.w, skills.h, r, c.obsidian) : "";
+    parts.push(`${arrowUp}<g data-node="skillsOuter" data-drag="skillsOuter" class="draggable">
+      ${sel}
+      <rect x="${fmt(skills.x)}" y="${fmt(skills.y)}" width="${fmt(skills.w)}" height="${fmt(skills.h)}" rx="${fmt(r)}" fill="${c.canvasBg || "#FFFFFF"}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}"/>
+      <rect x="${fmt(skills.x)}" y="${fmt(skills.y)}" width="${fmt(skills.w)}" height="32" rx="${fmt(Math.min(r, 8))}" fill="${c.obsidian}"/>
+      ${r > 2 ? `<rect x="${fmt(skills.x)}" y="${fmt(skills.y + 20)}" width="${fmt(skills.w)}" height="12" fill="${c.obsidian}"/>` : ""}
+      ${multilineText({ x: skills.cx, y: skills.y + 16, text: t.skillsTitle, fontSize: fs(7.5), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: skills.cx, y: skills.y + 58, text: t.skillsBody, fontSize: fs(5.65), fontFamily: sans, fill: c.obsidian, lineHeight: 1.22 })}
+    </g>`);
+  }
+  if (L.knowledgeOuter !== false) {
+    const arrowDown = L.expertsInner !== false
+      ? `<line x1="${fmt(exp.cx)}" y1="${fmt(exp.bottom + 3)}" x2="${fmt(know.cx)}" y2="${fmt(know.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.5))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`
+      : "";
+    const sel = !isExport && hasSel(selectedSet, "knowledgeOuter") ? selectionRing(know.x, know.y, know.w, know.h, r, c.obsidian) : "";
+    parts.push(`${arrowDown}<g data-node="knowledgeOuter" data-drag="knowledgeOuter" class="draggable">
+      ${sel}
+      <rect x="${fmt(know.x)}" y="${fmt(know.y)}" width="${fmt(know.w)}" height="${fmt(know.h)}" rx="${fmt(r)}" fill="${c.canvasBg || "#FFFFFF"}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}"/>
+      <rect x="${fmt(know.x)}" y="${fmt(know.y)}" width="${fmt(know.w)}" height="32" rx="${fmt(Math.min(r, 8))}" fill="${c.obsidian}"/>
+      ${r > 2 ? `<rect x="${fmt(know.x)}" y="${fmt(know.y + 20)}" width="${fmt(know.w)}" height="12" fill="${c.obsidian}"/>` : ""}
+      ${multilineText({ x: know.cx, y: know.y + 16, text: t.knowledgeTitle, fontSize: fs(7.5), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
+      ${multilineText({ x: know.cx, y: know.y + 58, text: t.knowledgeBody, fontSize: fs(5.65), fontFamily: sans, fill: c.obsidian, lineHeight: 1.22 })}
+    </g>`);
+  }
+
+  // 12. Bottom Dual-Sequence Legend Bar
+  if (L.legendStrip) {
+    const fsz = fs(6.55);
+    const barW = Math.min(1510, Math.max(460, String(t.legendSeq || "").length * fsz * 0.56 + 28));
+    const sel = !isExport && hasSel(selectedSet, "legend") ? selectionRing(40, 932, barW + 10, 36, 4, c.duocPrimary) : "";
+    parts.push(`<g data-node="legend" class="clickable">
+      ${sel}
+      <rect x="45" y="936" width="${fmt(barW)}" height="28" rx="${fmt(Math.min(r, 6))}" fill="${c.bandBg}" stroke="${c.lineMuted}" stroke-width="${fmt(lw(0.9))}"/>
+      ${multilineText({ x: 59, y: 950, text: t.legendSeq, fontSize: fsz, fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
+    </g>`);
+  }
+
+  // 13. Caption & Author Footer
+  if (L.caption) {
+    const sel = !isExport && hasSel(selectedSet, "footer") ? selectionRing(40, 976, 1520, 32, 4, c.duocPrimary) : "";
+    parts.push(`<g data-node="footer" class="clickable">
+      ${sel}
+      ${multilineText({ x: 45, y: 992, text: t.caption, fontSize: fs(7.6), fontFamily: serif, fontStyle: "italic", fill: c.obsidian, anchor: "start" })}
+      ${multilineText({ x: 1555, y: 992, text: t.authorFooter, fontSize: fs(6.6), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, anchor: "end" })}
+    </g>`);
+  }
+
+  // 14. Custom Draggable Annotations
+  if (L.annotations && Array.isArray(state.annotations) && state.annotations.length > 0) {
+    const notesSvg = state.annotations
+      .map((note) => {
+        const bg = resolveColor(c, note.color || "duocPrimary");
+        const fsize = fs(7.2);
+        const lines = String(note.text || "Note").split("\n");
+        const maxLen = Math.max(...lines.map((l) => l.length), 4);
+        const nw = maxLen * fsize * 0.62 + 24;
+        const nh = lines.length * fsize * 1.25 + 14;
+        const sel = !isExport && hasSel(selectedSet, `note:${note.id}`) ? selectionRing(note.x - nw / 2, note.y - nh / 2, nw, nh, 12, "#1F2426") : "";
+        return `<g data-node="note:${esc(note.id)}" data-drag="note:${esc(note.id)}" class="draggable">
+          ${sel}
+          <rect x="${fmt(note.x - nw / 2)}" y="${fmt(note.y - nh / 2)}" width="${fmt(nw)}" height="${fmt(nh)}" rx="${fmt(nh / 2)}" fill="${bg}" stroke="#FFFFFF" stroke-width="2"/>
+          ${multilineText({ x: note.x, y: note.y, text: note.text, fontSize: fsize, fontFamily: sans, fontWeight: "700", fill: "#FFFFFF", lineHeight: 1.2 })}
+        </g>`;
+      })
+      .join("");
+    parts.push(`<g>${notesSvg}</g>`);
+  }
+
+  // 15. Custom Shapes FRONT layer
+  if (L.shapes !== false && shapes.length > 0) {
+    const frontShapes = shapes.filter((s) => s.zLayer !== "back");
+    if (frontShapes.length > 0) {
+      parts.push(`<g data-layer="shapes-front">${frontShapes.map((s) => renderCustomShape(s, c, sans, selectedSet, isExport, false)).join("\n")}</g>`);
+    }
+  }
+
+  // 16. Live Drawing Preview
+  if (!isExport && previewShape) {
+    parts.push(`<g opacity="0.85" pointer-events="none">${renderCustomShape(previewShape, c, sans, new Set(), false, true)}</g>`);
+  }
+
+  // 17. Marquee Box
+  if (!isExport && marqueeBox && marqueeBox.w > 2 && marqueeBox.h > 2) {
+    parts.push(`<rect x="${fmt(marqueeBox.x)}" y="${fmt(marqueeBox.y)}" width="${fmt(marqueeBox.w)}" height="${fmt(marqueeBox.h)}" rx="3" fill="${c.duocPrimary}" fill-opacity="0.12" stroke="${c.duocPrimary}" stroke-width="1.8" stroke-dasharray="6,4" pointer-events="none"/>`);
+  }
+
+  return parts.join("\n");
+}
+
 export function renderDiagram(svgEl, state, selectedIds = null, previewShape = null, marqueeBox = null) {
-  svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svgEl.setAttribute("width", String(W));
-  svgEl.setAttribute("height", String(H));
-  svgEl.innerHTML = buildSvgInner(state, selectedIds, false, previewShape, marqueeBox);
+  const { w, h } = getCanvasSize(state);
+  svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svgEl.setAttribute("width", String(w));
+  svgEl.setAttribute("height", String(h));
+  svgEl.innerHTML = state?.layoutType === "slo_cross"
+    ? buildSloCrossSvgInner(state, selectedIds, false, previewShape, marqueeBox)
+    : buildSvgInner(state, selectedIds, false, previewShape, marqueeBox);
 }
 
 export function buildExportSvg(state) {
-  const inner = buildSvgInner(state, null, true, null, null);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(state.text.title || "ĐƯỢC Paradigm Diagram")}">\n${inner}\n</svg>`;
+  const { w, h } = getCanvasSize(state);
+  const inner = state?.layoutType === "slo_cross"
+    ? buildSloCrossSvgInner(state, null, true, null, null)
+    : buildSvgInner(state, null, true, null, null);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(state.text.title || "ĐƯỢC Paradigm Diagram")}">\n${inner}\n</svg>`;
 }

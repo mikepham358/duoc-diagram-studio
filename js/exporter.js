@@ -1,5 +1,5 @@
 // Pure client-side export utilities (SVG, 300-DPI PNG, JSON, Clipboard, PDF Print)
-import { buildExportSvg } from "./renderer.js?v=1.6";
+import { buildExportSvg, getCanvasSize } from "./renderer.js?v=1.7";
 
 function sanitizeSlug(name) {
   return (name || "duoc_paradigm_v1_4")
@@ -35,9 +35,10 @@ export function exportPng(state, scale = 3) {
     const img = new Image();
     img.onload = () => {
       try {
+        const { w, h } = getCanvasSize(state);
         const canvas = document.createElement("canvas");
-        canvas.width = 1760 * scale;
-        canvas.height = 1060 * scale;
+        canvas.width = w * scale;
+        canvas.height = h * scale;
         const ctx = canvas.getContext("2d");
         if (!state.style.transparentBg) {
           ctx.fillStyle = state.colors.canvasBg || "#FFFFFF";

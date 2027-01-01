@@ -1,7 +1,7 @@
 // ĐƯỢC Paradigm Studio (v1.4) — Main Interactive Controller
-import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.6";
-import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js?v=1.6";
-import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.6";
+import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.7";
+import { renderDiagram, buildExportSvg, getShapeBounds, getCanvasSize } from "./renderer.js?v=1.7";
+import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.7";
 
 const STORAGE_KEY = "duoc_diagram_studio_v1_4";
 const MAX_HISTORY = 50;
@@ -142,15 +142,125 @@ const CONTENT_GROUPS = [
   },
 ];
 
+const CONTENT_GROUPS_CROSS = [
+  {
+    id: "header",
+    title: "Tiêu đề & Phụ đề",
+    fields: [
+      { key: "title", label: "Tiêu đề chính", multi: true },
+      { key: "subtitle", label: "Phụ đề", multi: true },
+    ],
+  },
+  {
+    id: "disposition",
+    title: "Khối neo trái: Disposition / Thái độ sống",
+    fields: [
+      { key: "dispTitle", label: "Thanh tiêu đề" },
+      { key: "dispBody", label: "Nội dung", multi: true },
+    ],
+  },
+  {
+    id: "leftPole",
+    title: "Oval trái: được + Verb (Pre-verbal)",
+    fields: [
+      { key: "leftTitle", label: "Thanh tiêu đề" },
+      { key: "leftBody", label: "Nội dung", multi: true },
+    ],
+  },
+  {
+    id: "core",
+    title: "Lõi xoay: ĐƯỢC CHƯA?",
+    fields: [
+      { key: "coreTop", label: "Dòng trên" },
+      { key: "coreMain", label: "Câu hỏi lõi" },
+      { key: "coreSub", label: "Mô tả phản hồi", multi: true },
+    ],
+  },
+  {
+    id: "rightPole",
+    title: "Oval phải: Verb + được (Post-verbal)",
+    fields: [
+      { key: "rightTitle", label: "Thanh tiêu đề" },
+      { key: "rightBody", label: "Nội dung", multi: true },
+    ],
+  },
+  {
+    id: "learnersInner",
+    title: "Chủ thể trên: LEARNERS / NGƯỜI HỌC",
+    fields: [
+      { key: "learnersTitle", label: "Tiêu đề" },
+      { key: "learnersSub", label: "Phụ đề (nghiêng)", multi: true },
+    ],
+  },
+  {
+    id: "skillsOuter",
+    title: "Đỉnh trên: DURABLE SKILLS & AGENCY",
+    fields: [
+      { key: "skillsTitle", label: "Thanh tiêu đề" },
+      { key: "skillsBody", label: "Nội dung", multi: true },
+    ],
+  },
+  {
+    id: "expertsInner",
+    title: "Chủ thể dưới: EXPERTS / CHUYÊN GIA",
+    fields: [
+      { key: "expertsTitle", label: "Tiêu đề" },
+      { key: "expertsSub", label: "Phụ đề (nghiêng)", multi: true },
+    ],
+  },
+  {
+    id: "knowledgeOuter",
+    title: "Đáy dưới: VERIFIED KNOWLEDGE & PROOF",
+    fields: [
+      { key: "knowledgeTitle", label: "Thanh tiêu đề" },
+      { key: "knowledgeBody", label: "Nội dung", multi: true },
+    ],
+  },
+  {
+    id: "callout1",
+    title: "Thẻ (1) Predict / Dự đoán",
+    fields: [{ key: "callout1", label: "Nội dung thẻ (1)", multi: true }],
+  },
+  {
+    id: "callout2",
+    title: "Thẻ (2) Design / Thiết kế",
+    fields: [{ key: "callout2", label: "Nội dung thẻ (2)", multi: true }],
+  },
+  {
+    id: "callout3",
+    title: "Thẻ (3) Inherit / Thừa hưởng",
+    fields: [{ key: "callout3", label: "Nội dung thẻ (3)", multi: true }],
+  },
+  {
+    id: "callout4",
+    title: "Thẻ (4) Enact / Thực hiện",
+    fields: [{ key: "callout4", label: "Nội dung thẻ (4)", multi: true }],
+  },
+  {
+    id: "legend",
+    title: "Thanh trình tự kép dưới",
+    fields: [{ key: "legendSeq", label: "Nội dung dải chú giải", multi: true }],
+  },
+  {
+    id: "footer",
+    title: "Chú thích hình & ORCID",
+    fields: [
+      { key: "caption", label: "Chú thích hình (serif)", multi: true },
+      { key: "authorFooter", label: "Zero-PII / ORCID" },
+    ],
+  },
+];
+
 const COLOR_FIELDS = [
-  { key: "duocPrimary", label: "ĐƯỢC Bright Accent (Đường / Mũi tên)" },
-  { key: "duocS", label: "S · Vững kỹ năng" },
+  { key: "duocPrimary", label: "Màu nhấn chính (Lõi / Đường / Viền)" },
+  { key: "tint1", label: "Màu nền phụ nhấn (Thẻ 3–4 / Lõi)" },
+  { key: "duocS", label: "S · Kỹ năng / Nhãn chủ thể xám" },
   { key: "duocA", label: "A · Thái độ sống" },
   { key: "duocK", label: "K · Đạt kiến thức" },
-  { key: "learner", label: "Người học (3)–(4)" },
-  { key: "expert", label: "Chuyên gia (1)–(2)" },
-  { key: "bandBg", label: "Nền dải ngang & Chú giải" },
-  { key: "obsidian", label: "Chữ chính / Viền tối" },
+  { key: "learner", label: "Người học" },
+  { key: "expert", label: "Chuyên gia" },
+  { key: "bandBg", label: "Nền dải chữ thập & Chú giải" },
+  { key: "obsidian", label: "Chữ chính / Header tối" },
   { key: "captionMuted", label: "Chú thích phụ" },
   { key: "canvasBg", label: "Nền trang giấy" },
 ];
@@ -177,19 +287,53 @@ const LAYER_LABELS = [
   ["snapGrid", "Lưới căn chỉnh (chỉ khi chỉnh)"],
 ];
 
+const LAYER_LABELS_CROSS = [
+  ["header", "Tiêu đề, đường kẻ & phụ đề"],
+  ["horizontalBand", "Dải ngang nét đứt"],
+  ["verticalBand", "Dải dọc nét đứt"],
+  ["ovals", "2 Oval nét chấm đối xứng"],
+  ["disposition", "Khối trái: Disposition"],
+  ["leftPole", "Oval trái: được + Verb"],
+  ["rightPole", "Oval phải: Verb + được"],
+  ["coreArcs", "Lõi ĐƯỢC CHƯA? & mũi tên trục"],
+  ["learnersInner", "Khối giữa trên: Learners"],
+  ["skillsOuter", "Khối đỉnh: Durable Skills"],
+  ["expertsInner", "Khối giữa dưới: Experts"],
+  ["knowledgeOuter", "Khối đáy: Verified Knowledge"],
+  ["callouts", "Toàn bộ 4 thẻ (1)–(4)"],
+  ["callout1", "Thẻ (1) Predict / Dự đoán"],
+  ["callout2", "Thẻ (2) Design / Thiết kế"],
+  ["callout3", "Thẻ (3) Inherit / Thừa hưởng"],
+  ["callout4", "Thẻ (4) Enact / Thực hiện"],
+  ["legendStrip", "Thanh trình tự kép dưới"],
+  ["caption", "Chú thích hình & ORCID"],
+  ["annotations", "Nhãn ghi chú tùy chỉnh"],
+  ["shapes", "Hình vẽ & nét vẽ tự do"],
+  ["snapGrid", "Lưới căn chỉnh (chỉ khi chỉnh)"],
+];
+
 const NODE_TO_LAYER = {
   header: "header",
   ovals: "ovalLabels",
   core: "coreArcs",
   leftPole: "leftPole",
   rightPole: "rightPole",
+  disposition: "disposition",
   learnersOuter: "learnersOuter",
   expertsOuter: "expertsOuter",
+  learnersInner: "learnersInner",
+  expertsInner: "expertsInner",
   skillsInner: "skillsInner",
   knowledgeInner: "knowledgeInner",
+  skillsOuter: "skillsOuter",
+  knowledgeOuter: "knowledgeOuter",
   attitudeRight: "attitudeRight",
   competencyPanel: "competencyPanel",
   mergeLabels: "mergeConnectors",
+  callout1: "callout1",
+  callout2: "callout2",
+  callout3: "callout3",
+  callout4: "callout4",
   legend: "legendStrip",
   footer: "caption",
 };
@@ -236,16 +380,25 @@ const NOTE_COLOR_OPTIONS = [
 const NODE_DISPLAY_NAMES = {
   header: "Tiêu đề",
   core: "Lõi ĐƯỢC CHƯA?",
+  disposition: "Disposition / Thái độ sống",
   leftPole: "Cực ĐƯỢC + Động từ",
   rightPole: "Cực Động từ + ĐƯỢC",
   learnersOuter: "Người học (vòng ngoài)",
   expertsOuter: "Chuyên gia (vòng ngoài)",
+  learnersInner: "LEARNERS (Người học)",
+  expertsInner: "EXPERTS (Chuyên gia)",
   skillsInner: "Khối S · Vững kỹ năng",
   knowledgeInner: "Khối K · Đạt kiến thức",
+  skillsOuter: "Durable Skills & Agency",
+  knowledgeOuter: "Verified Knowledge & Proof",
   attitudeRight: "Khối A · Thái độ sống",
   competencyPanel: "Bảng Năng lực",
-  ovals: "Nhãn Oval",
+  ovals: "2 Hình Oval",
   mergeLabels: "Nhãn đường gộp",
+  callout1: "Thẻ (1) Predict",
+  callout2: "Thẻ (2) Design",
+  callout3: "Thẻ (3) Inherit",
+  callout4: "Thẻ (4) Enact",
   legend: "Chú giải",
   footer: "Chú thích hình",
 };
@@ -562,19 +715,20 @@ function resolvePreviewHex(key) {
 }
 
 function applyZoom() {
+  const { w, h } = getCanvasSize(state);
   if (zoomMode === "fit") {
     const pad = 40;
     const vw = Math.max(200, viewport.clientWidth - pad);
     const vh = Math.max(160, viewport.clientHeight - pad);
-    zoomScale = Math.min(vw / 1760, vh / 1060, 1.0);
+    zoomScale = Math.min(vw / w, vh / h, 1.0);
     zoomLabel.textContent = "Fit";
   } else {
     zoomLabel.textContent = `${Math.round(zoomScale * 100)}%`;
   }
-  canvasFrame.style.width = `${Math.round(1760 * zoomScale)}px`;
-  canvasFrame.style.height = `${Math.round(1060 * zoomScale)}px`;
-  svgEl.style.width = `${Math.round(1760 * zoomScale)}px`;
-  svgEl.style.height = `${Math.round(1060 * zoomScale)}px`;
+  canvasFrame.style.width = `${Math.round(w * zoomScale)}px`;
+  canvasFrame.style.height = `${Math.round(h * zoomScale)}px`;
+  svgEl.style.width = `${Math.round(w * zoomScale)}px`;
+  svgEl.style.height = `${Math.round(h * zoomScale)}px`;
 }
 
 function setZoom(nextScale) {
@@ -624,7 +778,8 @@ function setSelected(nodeId, jumpToEditor = false, opts = {}) {
 // === Render Inspector Panes ===
 function renderContentPane() {
   panes.content.innerHTML = `<div class="hint-box">Nhấn trực tiếp vào bất kỳ khung nào trên sơ đồ để tự động cuộn tới ô chỉnh nội dung. Hỗ trợ xuống dòng (Enter) ở các ô lớn.</div>`;
-  CONTENT_GROUPS.forEach((group) => {
+  const activeGroups = state.layoutType === "slo_cross" ? CONTENT_GROUPS_CROSS : CONTENT_GROUPS;
+  activeGroups.forEach((group) => {
     const card = document.createElement("div");
     card.className = "section-card" + (selectedId === group.id ? " highlight" : "");
     card.dataset.card = group.id;
@@ -890,7 +1045,8 @@ function renderLayersPane() {
   listCard.className = "section-card";
   listCard.innerHTML = `<h3 class="section-title">Bật / Tắt từng lớp thành phần</h3>`;
 
-  LAYER_LABELS.forEach(([key, label]) => {
+  const activeLayerLabels = state.layoutType === "slo_cross" ? LAYER_LABELS_CROSS : LAYER_LABELS;
+  activeLayerLabels.forEach(([key, label]) => {
     const r = document.createElement("div");
     r.className = "toggle-row";
     const lbl = document.createElement("label");
@@ -1550,6 +1706,48 @@ function syncStepButtons(stepNum) {
 function applyStepReveal(step) {
   const L = state.layers;
   const keepGrid = L.snapGrid;
+  if (state.layoutType === "slo_cross") {
+    if (step === 1) {
+      Object.assign(L, {
+        header: true, horizontalBand: true, verticalBand: true, ovals: true, disposition: true,
+        leftPole: true, rightPole: true, coreArcs: true,
+        learnersInner: false, expertsInner: false, skillsOuter: false, knowledgeOuter: false,
+        callouts: false, legendStrip: false, caption: true, annotations: false,
+      });
+    } else if (step === 2) {
+      Object.assign(L, {
+        header: true, horizontalBand: true, verticalBand: true, ovals: true, disposition: true,
+        leftPole: true, rightPole: true, coreArcs: true,
+        learnersInner: false, expertsInner: true, skillsOuter: false, knowledgeOuter: false,
+        callouts: true, callout1: true, callout2: true, callout3: false, callout4: false,
+        legendStrip: false, caption: true, annotations: false,
+      });
+    } else if (step === 3) {
+      Object.assign(L, {
+        header: true, horizontalBand: true, verticalBand: true, ovals: true, disposition: true,
+        leftPole: true, rightPole: true, coreArcs: true,
+        learnersInner: true, expertsInner: true, skillsOuter: false, knowledgeOuter: false,
+        callouts: true, callout1: true, callout2: true, callout3: true, callout4: true,
+        legendStrip: true, caption: true, annotations: false,
+      });
+    } else if (step === 4) {
+      Object.assign(L, {
+        header: true, horizontalBand: true, verticalBand: true, ovals: true, disposition: true,
+        leftPole: true, rightPole: true, coreArcs: true,
+        learnersInner: true, expertsInner: true, skillsOuter: true, knowledgeOuter: true,
+        callouts: true, callout1: true, callout2: true, callout3: true, callout4: true,
+        legendStrip: true, caption: true, annotations: false,
+      });
+    } else {
+      Object.assign(L, { ...DEFAULT_LAYERS });
+    }
+    L.snapGrid = keepGrid;
+    syncStepButtons(step);
+    renderLayersPane();
+    renderCanvas();
+    pushHistory();
+    return;
+  }
   if (step === 1) {
     Object.assign(L, {
       header: true, horizontalBand: true, ovals: true, ovalLabels: true, leftPole: true, rightPole: true, coreArcs: true,
@@ -1751,14 +1949,15 @@ svgEl.addEventListener("pointermove", (e) => {
   }
 
   if (dragCtx.type === "draw" && previewShape) {
-    const cx = snap(Math.max(10, Math.min(1750, cur.x)));
-    const cy = snap(Math.max(10, Math.min(1050, cur.y)));
+    const { w: cw, h: ch } = getCanvasSize(state);
+    const cx = snap(Math.max(10, Math.min(cw - 10, cur.x)));
+    const cy = snap(Math.max(10, Math.min(ch - 10, cur.y)));
     if (Math.hypot(cx - dragCtx.startX, cy - dragCtx.startY) > 6) dragCtx.moved = true;
 
     if (dragCtx.tool === "pen") {
       const last = previewShape.points[previewShape.points.length - 1];
       if (Math.hypot(cur.x - last.x, cur.y - last.y) >= 3) {
-        previewShape.points.push({ x: Math.max(10, Math.min(1750, cur.x)), y: Math.max(10, Math.min(1050, cur.y)) });
+        previewShape.points.push({ x: Math.max(10, Math.min(cw - 10, cur.x)), y: Math.max(10, Math.min(ch - 10, cur.y)) });
       }
     } else if (SHAPE_META[dragCtx.tool]?.isLine) {
       let ex = cx, ey = cy;
@@ -1792,8 +1991,9 @@ svgEl.addEventListener("pointermove", (e) => {
     dragCtx.moved = true;
     const s = dragCtx.shape;
     const o = dragCtx.orig;
-    const hx = snap(Math.max(10, Math.min(1750, cur.x)));
-    const hy = snap(Math.max(10, Math.min(1050, cur.y)));
+    const { w: cw, h: ch } = getCanvasSize(state);
+    const hx = snap(Math.max(10, Math.min(cw - 10, cur.x)));
+    const hy = snap(Math.max(10, Math.min(ch - 10, cur.y)));
     if (dragCtx.handle === "p1") {
       s.x1 = hx; s.y1 = hy;
     } else if (dragCtx.handle === "p2") {
@@ -1966,6 +2166,7 @@ presetSelect.addEventListener("change", (e) => {
   syncStepButtons(5);
   renderAllPanes();
   renderCanvas();
+  applyZoom();
   pushHistory();
   showToast(`Đã chuyển mẫu: ${PRESETS[key].name}`);
 });
@@ -1976,6 +2177,7 @@ btnReset.addEventListener("click", () => {
   syncStepButtons(5);
   renderAllPanes();
   renderCanvas();
+  applyZoom();
   pushHistory();
   showToast("Đã khôi phục preset về mặc định gốc");
 });

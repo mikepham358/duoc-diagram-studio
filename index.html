@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ĐƯỢC Paradigm Studio — Interactive Diagram Editor (v1.4)</title>
   <meta name="description" content="Open interactive vector diagram editor for the canonical ĐƯỢC Paradigm (v1.4). Customize labels, colors, layout, layers, and annotations; export 300-DPI PNG, SVG, JSON, and vector PDF." />
-  <link rel="stylesheet" href="styles.css?v=1.6" />
+  <link rel="stylesheet" href="styles.css?v=1.7" />
 </head>
 <body>
   <div class="app-shell">
@@ -24,6 +24,8 @@
         <select id="presetSelect" class="control-select" title="Choose a diagram preset">
           <option value="canonical_vi">Canonical v1.4 (Tiếng Việt)</option>
           <option value="canonical_en">Canonical v1.4 (English)</option>
+          <option value="slo_cross_en">Figure F: ĐƯỢC Double-Cross (EN · SLO)</option>
+          <option value="slo_cross_vi">Hình F: Chữ Thập Kép ĐƯỢC (VI · SLO)</option>
           <option value="jec_ai">Adapter: K–12 AI Co-Governance (JEC)</option>
           <option value="stem_socratic">Adapter: STEM &amp; Socratic AI</option>
           <option value="efl_embodied">Adapter: Adult EFL / Embodied</option>
@@ -151,6 +153,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- Pure native ES modules — zero build step, instant GitHub Pages -->
-  <script type="module" src="js/app.js?v=1.6"></script>
+  <script type="module" src="js/app.js?v=1.7"></script>
 </body>
 </html>
