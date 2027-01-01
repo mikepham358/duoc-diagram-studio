@@ -1,6 +1,6 @@
 // ĐƯỢC Paradigm Studio (v1.4) — Main Interactive Controller
 import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js";
-import { renderDiagram, buildExportSvg } from "./renderer.js";
+import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js";
 import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js";
 
 const STORAGE_KEY = "duoc_diagram_studio_v1_4";
@@ -171,7 +171,37 @@ const LAYER_LABELS = [
   ["legendStrip", "Thanh chú giải trình tự kép"],
   ["caption", "Chú thích hình & ORCID"],
   ["annotations", "Nhãn ghi chú tùy chỉnh"],
+  ["shapes", "Hình vẽ & nét vẽ tự do"],
   ["snapGrid", "Lưới căn chỉnh (chỉ khi chỉnh)"],
+];
+
+const SHAPE_META = {
+  rect: { label: "Chữ nhật", icon: "▭", isArea: true },
+  roundRect: { label: "Bo góc", icon: "▢", isArea: true },
+  ellipse: { label: "Oval / Tròn", icon: "◯", isArea: true },
+  diamond: { label: "Hình thoi", icon: "◇", isArea: true },
+  triangle: { label: "Tam giác", icon: "△", isArea: true },
+  hexagon: { label: "Lục giác", icon: "⬡", isArea: true },
+  line: { label: "Đường thẳng", icon: "╱", isLine: true },
+  arrow: { label: "Mũi tên", icon: "→", isLine: true },
+  doubleArrow: { label: "2 chiều", icon: "↔", isLine: true },
+  elbow: { label: "Gấp khúc", icon: "↳", isLine: true },
+  pen: { label: "Nét tự do", icon: "✎", isPen: true },
+};
+
+const QUICK_COLOR_SWATCHES = [
+  ["none", "Không màu"],
+  ["duocPrimary", "Turquoise sáng"],
+  ["duocS", "Turquoise đậm"],
+  ["duocA", "Sea-Teal"],
+  ["duocK", "Petrol Teal"],
+  ["expert", "Bronze (Chuyên gia)"],
+  ["learner", "Plum (Người học)"],
+  ["obsidian", "Graphite Obsidian"],
+  ["tint1", "Nền Seafoam nhạt"],
+  ["#FFFFFF", "Trắng"],
+  ["#E11D48", "Đỏ nhấn"],
+  ["#D97706", "Hổ phách"],
 ];
 
 const NOTE_COLOR_OPTIONS = [
@@ -209,6 +239,8 @@ let selectedId = null;
 let zoomMode = "fit"; // "fit" | numeric scale
 let zoomScale = 0.65;
 let activeTab = "content";
+let activeTool = "select";
+let previewShape = null;
 let saveTimer = null;
 let inputHistoryTimer = null;
 let dragCtx = null;
@@ -217,6 +249,8 @@ let dragCtx = null;
 const svgEl = document.getElementById("diagramSvg");
 const viewport = document.getElementById("viewport");
 const canvasFrame = document.getElementById("canvasFrame");
+const drawToolbar = document.getElementById("drawToolbar");
+const drawHint = document.getElementById("drawHint");
 const presetSelect = document.getElementById("presetSelect");
 const btnUndo = document.getElementById("btnUndo");
 const btnRedo = document.getElementById("btnRedo");
@@ -239,6 +273,7 @@ const panes = {
   colors: document.getElementById("pane-colors"),
   layout: document.getElementById("pane-layout"),
   layers: document.getElementById("pane-layers"),
+  shapes: document.getElementById("pane-shapes"),
   notes: document.getElementById("pane-notes"),
 };
 
@@ -268,6 +303,7 @@ function mergeWithDefaults(parsed) {
     offsets: { ...base.offsets, ...(parsed.offsets || {}) },
     text: { ...base.text, ...(parsed.text || {}) },
     annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
+    shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
   };
 }
 
@@ -307,8 +343,107 @@ function updateHistoryButtons() {
 
 function renderCanvas() {
   canvasFrame.classList.toggle("bg-transparent", Boolean(state.style.transparentBg));
-  renderDiagram(svgEl, state, selectedId);
+  svgEl.classList.toggle("mode-draw", activeTool !== "select");
+  renderDiagram(svgEl, state, selectedId, previewShape);
   scheduleSave();
+}
+
+function setTool(tool) {
+  activeTool = tool;
+  previewShape = null;
+  if (drawToolbar) {
+    drawToolbar.querySelectorAll(".tool-btn").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+  }
+  if (drawHint) drawHint.classList.toggle("hidden", tool === "select");
+  svgEl.classList.toggle("mode-draw", tool !== "select");
+  if (tool !== "select") {
+    statusSelected.textContent = `Chế độ vẽ: ${SHAPE_META[tool]?.label || tool} · Kéo trên sơ đồ (Esc về Chọn)`;
+  } else if (!selectedId) {
+    statusSelected.textContent = "Nhấn vào bất kỳ khung nào để chỉnh · Kéo để di chuyển";
+  }
+}
+
+function getSelectedShape() {
+  if (!selectedId || !selectedId.startsWith("shape:")) return null;
+  const id = selectedId.slice(6);
+  return (state.shapes || []).find((s) => s.id === id) || null;
+}
+
+function createShapeObject(kind, x1, y1, x2, y2) {
+  const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const meta = SHAPE_META[kind] || SHAPE_META.rect;
+  if (meta.isLine) {
+    return {
+      id,
+      kind,
+      x1,
+      y1,
+      x2,
+      y2,
+      fill: "none",
+      fillOpacity: 0,
+      stroke: "duocPrimary",
+      strokeWidth: kind === "line" ? 2.5 : 3.0,
+      dash: "solid",
+      opacity: 1,
+      markerStart: kind === "doubleArrow" ? "arrow" : "none",
+      markerEnd: kind === "arrow" || kind === "doubleArrow" ? "arrow" : "none",
+      curve: "straight",
+      label: "",
+      labelColor: "obsidian",
+      labelSize: 13,
+      fontWeight: "700",
+      zLayer: "front",
+      locked: false,
+    };
+  }
+  if (meta.isPen) {
+    return {
+      id,
+      kind: "pen",
+      points: [{ x: x1, y: y1 }],
+      fill: "none",
+      fillOpacity: 0,
+      stroke: "duocK",
+      strokeWidth: 3.0,
+      dash: "solid",
+      opacity: 1,
+      markerStart: "none",
+      markerEnd: "none",
+      smooth: true,
+      zLayer: "front",
+      locked: false,
+    };
+  }
+  const minX = Math.min(x1, x2);
+  const minY = Math.min(y1, y2);
+  return {
+    id,
+    kind,
+    x: minX,
+    y: minY,
+    w: Math.max(24, Math.abs(x2 - x1)),
+    h: Math.max(24, Math.abs(y2 - y1)),
+    fill: "tint1",
+    fillOpacity: 0.45,
+    stroke: "duocPrimary",
+    strokeWidth: 2.5,
+    dash: "solid",
+    opacity: 1,
+    radius: kind === "roundRect" ? 16 : 0,
+    rotation: 0,
+    label: "",
+    labelColor: "obsidian",
+    labelSize: 14,
+    fontWeight: "700",
+    zLayer: "front",
+    locked: false,
+  };
+}
+
+function resolvePreviewHex(key) {
+  if (!key || key === "none") return "transparent";
+  return state.colors[key] || key || "#12A8AE";
 }
 
 function applyZoom() {
@@ -343,6 +478,9 @@ function setSelected(nodeId, jumpToEditor = false) {
   selectedId = nodeId;
   if (!nodeId) {
     statusSelected.textContent = "Nhấn vào bất kỳ khung nào để chỉnh · Kéo để di chuyển";
+  } else if (nodeId.startsWith("shape:")) {
+    const sh = getSelectedShape();
+    statusSelected.textContent = `Đang chọn: ${SHAPE_META[sh?.kind]?.label || "Hình vẽ"} (kéo góc/đầu để chỉnh · Delete xóa)`;
   } else if (nodeId.startsWith("note:")) {
     statusSelected.textContent = "Đang chọn: Nhãn ghi chú (kéo để di chuyển)";
   } else {
@@ -351,7 +489,10 @@ function setSelected(nodeId, jumpToEditor = false) {
   renderCanvas();
 
   if (jumpToEditor && nodeId) {
-    if (nodeId.startsWith("note:")) {
+    if (nodeId.startsWith("shape:")) {
+      setActiveTab("shapes");
+      renderShapesPane();
+    } else if (nodeId.startsWith("note:")) {
       setActiveTab("notes");
       renderNotesPane();
     } else {
@@ -749,11 +890,492 @@ function renderNotesPane() {
   });
 }
 
+function renderSwatchPicker(currentVal, onPick) {
+  const row = document.createElement("div");
+  row.className = "swatch-row";
+  QUICK_COLOR_SWATCHES.forEach(([key, title]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "swatch-pick" + (key === "none" ? " is-none" : "") + (currentVal === key ? " active" : "");
+    btn.title = title;
+    if (key !== "none") btn.style.background = resolvePreviewHex(key);
+    btn.addEventListener("click", () => onPick(key));
+    row.appendChild(btn);
+  });
+  const picker = document.createElement("input");
+  picker.type = "color";
+  picker.style.width = "22px";
+  picker.style.height = "18px";
+  picker.style.flexShrink = "0";
+  picker.style.padding = "0";
+  picker.style.border = "1px solid var(--ui-border)";
+  picker.style.borderRadius = "4px";
+  picker.style.cursor = "pointer";
+  picker.title = "Màu tùy chỉnh (Hex)";
+  picker.value = normalizeHex(currentVal === "none" ? "#12A8AE" : resolvePreviewHex(currentVal));
+  picker.addEventListener("input", (e) => onPick(e.target.value.toUpperCase(), false));
+  picker.addEventListener("change", (e) => onPick(e.target.value.toUpperCase(), true));
+  row.appendChild(picker);
+  return row;
+}
+
+function addQuickShape(kind) {
+  const count = (state.shapes || []).length;
+  const cx = 880 + ((count % 5) - 2) * 38;
+  const cy = 480 + ((count % 4) - 1.5) * 32;
+  const s = SHAPE_META[kind]?.isLine
+    ? createShapeObject(kind, cx - 100, cy, cx + 100, cy - 30)
+    : kind === "pen"
+      ? Object.assign(createShapeObject("pen", cx - 90, cy + 10, cx, cy), {
+          points: [
+            { x: cx - 90, y: cy + 16 },
+            { x: cx - 45, y: cy - 26 },
+            { x: cx, y: cy + 12 },
+            { x: cx + 45, y: cy - 18 },
+            { x: cx + 90, y: cy + 6 },
+          ],
+        })
+      : createShapeObject(kind, cx - 85, cy - 48, cx + 85, cy + 48);
+  state.shapes.push(s);
+  state.layers.shapes = true;
+  selectedId = `shape:${s.id}`;
+  renderShapesPane();
+  renderLayersPane();
+  renderCanvas();
+  pushHistory();
+  showToast(`Đã thêm ${SHAPE_META[kind]?.label || kind}`);
+}
+
+function duplicateShape(shape) {
+  if (!shape) return;
+  const clone = structuredClone(shape);
+  clone.id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  clone.locked = false;
+  if (SHAPE_META[clone.kind]?.isLine) {
+    clone.x1 += 24; clone.y1 += 24; clone.x2 += 24; clone.y2 += 24;
+  } else if (clone.kind === "pen") {
+    clone.points = clone.points.map((p) => ({ x: p.x + 24, y: p.y + 24 }));
+  } else {
+    clone.x += 24; clone.y += 24;
+  }
+  state.shapes.push(clone);
+  selectedId = `shape:${clone.id}`;
+  renderShapesPane();
+  renderCanvas();
+  pushHistory();
+  showToast("Đã nhân đôi hình");
+}
+
+function deleteSelectedShape() {
+  const s = getSelectedShape();
+  if (!s) return;
+  state.shapes = state.shapes.filter((item) => item.id !== s.id);
+  selectedId = null;
+  renderShapesPane();
+  renderCanvas();
+  pushHistory();
+  showToast("Đã xóa hình vẽ");
+}
+
+function renderShapesPane() {
+  panes.shapes.innerHTML = "";
+  const shapes = Array.isArray(state.shapes) ? state.shapes : (state.shapes = []);
+
+  // 1. Quick-add palette
+  const addCard = document.createElement("div");
+  addCard.className = "section-card";
+  addCard.innerHTML = `<h3 class="section-title">Thêm hình dạng & nét vẽ</h3>
+    <div class="hint-box">Nhấn nút dưới để chèn nhanh, hoặc chọn trên thanh công cụ phía trên để <strong>kéo thả vẽ trực tiếp</strong> lên sơ đồ.</div>`;
+  const grid = document.createElement("div");
+  grid.className = "quick-shape-grid";
+  Object.entries(SHAPE_META).forEach(([kind, meta]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "quick-shape-btn";
+    b.textContent = `${meta.icon} ${meta.label}`;
+    b.addEventListener("click", () => addQuickShape(kind));
+    grid.appendChild(b);
+  });
+  addCard.appendChild(grid);
+  panes.shapes.appendChild(addCard);
+
+  // 2. Selected shape editor
+  const sel = getSelectedShape();
+  if (sel) {
+    const meta = SHAPE_META[sel.kind] || SHAPE_META.rect;
+    const card = document.createElement("div");
+    card.className = "section-card highlight";
+    const h = document.createElement("h3");
+    h.className = "section-title";
+    h.innerHTML = `<span>${meta.icon} Chỉnh: ${meta.label}</span>`;
+    card.appendChild(h);
+
+    // Quick actions
+    const actRow = document.createElement("div");
+    actRow.className = "btn-row";
+    actRow.style.marginBottom = "9px";
+    [
+      ["Nhân đôi", () => duplicateShape(sel)],
+      [sel.zLayer === "back" ? "Đưa lên trước" : "Đưa ra sau", () => {
+        sel.zLayer = sel.zLayer === "back" ? "front" : "back";
+        renderShapesPane(); renderCanvas(); pushHistory();
+      }],
+      [sel.locked ? "Mở khóa" : "Khóa", () => {
+        sel.locked = !sel.locked;
+        renderShapesPane(); renderCanvas(); pushHistory();
+      }],
+      ["Xóa", deleteSelectedShape, true],
+    ].forEach(([lbl, fn, isDanger]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = isDanger ? "danger-btn" : "mini-btn";
+      b.textContent = lbl;
+      b.addEventListener("click", fn);
+      actRow.appendChild(b);
+    });
+    card.appendChild(actRow);
+
+    // Geometry coordinates
+    if (meta.isArea) {
+      const coords = document.createElement("div");
+      coords.className = "grid-4 field";
+      [["x", "X"], ["y", "Y"], ["w", "Rộng"], ["h", "Cao"]].forEach(([prop, lbl]) => {
+        const w = document.createElement("div");
+        const l = document.createElement("label");
+        l.textContent = lbl;
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.value = String(Math.round(sel[prop] ?? 0));
+        inp.addEventListener("input", (e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) {
+            sel[prop] = (prop === "w" || prop === "h") ? Math.max(12, v) : v;
+            renderCanvas();
+          }
+        });
+        inp.addEventListener("change", pushHistory);
+        w.appendChild(l); w.appendChild(inp); coords.appendChild(w);
+      });
+      card.appendChild(coords);
+    } else if (meta.isLine) {
+      const coords = document.createElement("div");
+      coords.className = "grid-4 field";
+      [["x1", "X1"], ["y1", "Y1"], ["x2", "X2"], ["y2", "Y2"]].forEach(([prop, lbl]) => {
+        const w = document.createElement("div");
+        const l = document.createElement("label");
+        l.textContent = lbl;
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.value = String(Math.round(sel[prop] ?? 0));
+        inp.addEventListener("input", (e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) { sel[prop] = v; renderCanvas(); }
+        });
+        inp.addEventListener("change", pushHistory);
+        w.appendChild(l); w.appendChild(inp); coords.appendChild(w);
+      });
+      card.appendChild(coords);
+    }
+
+    // Stroke color + width + dash
+    const strokeField = document.createElement("div");
+    strokeField.className = "field";
+    strokeField.innerHTML = `<label><span>Màu nét / viền</span><strong>${sel.stroke === "none" ? "Không viền" : resolvePreviewHex(sel.stroke).toUpperCase()}</strong></label>`;
+    strokeField.appendChild(renderSwatchPicker(sel.stroke, (val, commit = true) => {
+      sel.stroke = val;
+      renderCanvas();
+      if (commit) { renderShapesPane(); pushHistory(); }
+    }));
+    card.appendChild(strokeField);
+
+    const swField = document.createElement("div");
+    swField.className = "field";
+    const swVal = document.createElement("strong");
+    swVal.textContent = `${Number(sel.strokeWidth ?? 2.5).toFixed(1)} px`;
+    const swLbl = document.createElement("label");
+    swLbl.innerHTML = `<span>Độ dày nét vẽ</span>`;
+    swLbl.appendChild(swVal);
+    const swInp = document.createElement("input");
+    swInp.type = "range"; swInp.min = "0.5"; swInp.max = "16"; swInp.step = "0.5"; swInp.value = String(sel.strokeWidth ?? 2.5);
+    swInp.addEventListener("input", (e) => {
+      sel.strokeWidth = Number(e.target.value);
+      swVal.textContent = `${sel.strokeWidth.toFixed(1)} px`;
+      renderCanvas();
+    });
+    swInp.addEventListener("change", pushHistory);
+    swField.appendChild(swLbl); swField.appendChild(swInp);
+    card.appendChild(swField);
+
+    const dashField = document.createElement("div");
+    dashField.className = "field";
+    dashField.innerHTML = `<label>Kiểu nét vẽ</label>`;
+    const dashSel = document.createElement("select");
+    [["solid", "Nét liền (Solid)"], ["dashed", "Nét đứt (Dashed)"], ["dotted", "Nét chấm (Dotted)"], ["dashdot", "Chấm – gạch (Dash-dot)"]].forEach(([v, t]) => {
+      dashSel.add(new Option(t, v, false, (sel.dash || "solid") === v));
+    });
+    dashSel.addEventListener("change", (e) => { sel.dash = e.target.value; renderCanvas(); pushHistory(); });
+    dashField.appendChild(dashSel);
+    card.appendChild(dashField);
+
+    // Line / Pen specific controls
+    if (meta.isLine || meta.isPen) {
+      const mRow = document.createElement("div");
+      mRow.className = "grid-2 field";
+      [["markerStart", "Đầu bắt đầu"], ["markerEnd", "Đầu kết thúc"]].forEach(([prop, lbl]) => {
+        const w = document.createElement("div");
+        const l = document.createElement("label");
+        l.textContent = lbl;
+        const s = document.createElement("select");
+        [["none", "Không"], ["arrow", "Mũi tên"], ["dot", "Chấm tròn"]].forEach(([v, t]) => {
+          s.add(new Option(t, v, false, (sel[prop] || "none") === v));
+        });
+        s.addEventListener("change", (e) => { sel[prop] = e.target.value; renderCanvas(); pushHistory(); });
+        w.appendChild(l); w.appendChild(s); mRow.appendChild(w);
+      });
+      card.appendChild(mRow);
+
+      if (sel.kind === "line" || sel.kind === "arrow" || sel.kind === "doubleArrow") {
+        const cvRow = document.createElement("div");
+        cvRow.className = "field";
+        cvRow.innerHTML = `<label>Độ cong đường</label>`;
+        const cvSel = document.createElement("select");
+        [["straight", "Thẳng"], ["curved", "Cong mềm (Quadratic)"]].forEach(([v, t]) => {
+          cvSel.add(new Option(t, v, false, (sel.curve || "straight") === v));
+        });
+        cvSel.addEventListener("change", (e) => { sel.curve = e.target.value; renderCanvas(); pushHistory(); });
+        cvRow.appendChild(cvSel);
+        card.appendChild(cvRow);
+      }
+
+      if (meta.isPen) {
+        const smRow = document.createElement("div");
+        smRow.className = "toggle-row";
+        smRow.innerHTML = `<label for="chkPenSmooth">Làm mượt nét vẽ tay</label>`;
+        const smChk = document.createElement("input");
+        smChk.type = "checkbox"; smChk.id = "chkPenSmooth";
+        smChk.checked = sel.smooth !== false;
+        smChk.addEventListener("change", (e) => { sel.smooth = e.target.checked; renderCanvas(); pushHistory(); });
+        smRow.appendChild(smChk);
+        card.appendChild(smRow);
+      }
+    }
+
+    // Area shape Fill, Radius & Rotation
+    if (meta.isArea) {
+      const fillField = document.createElement("div");
+      fillField.className = "field";
+      fillField.innerHTML = `<label><span>Màu nền hình</span><strong>${sel.fill === "none" ? "Trong suốt" : resolvePreviewHex(sel.fill).toUpperCase()}</strong></label>`;
+      fillField.appendChild(renderSwatchPicker(sel.fill ?? "none", (val, commit = true) => {
+        sel.fill = val;
+        renderCanvas();
+        if (commit) { renderShapesPane(); pushHistory(); }
+      }));
+      card.appendChild(fillField);
+
+      const fopField = document.createElement("div");
+      fopField.className = "field";
+      const fopVal = document.createElement("strong");
+      fopVal.textContent = `${Math.round((sel.fillOpacity ?? 1) * 100)}%`;
+      const fopLbl = document.createElement("label");
+      fopLbl.innerHTML = `<span>Độ đậm nền</span>`;
+      fopLbl.appendChild(fopVal);
+      const fopInp = document.createElement("input");
+      fopInp.type = "range"; fopInp.min = "0"; fopInp.max = "1"; fopInp.step = "0.05"; fopInp.value = String(sel.fillOpacity ?? 1);
+      fopInp.addEventListener("input", (e) => {
+        sel.fillOpacity = Number(e.target.value);
+        fopVal.textContent = `${Math.round(sel.fillOpacity * 100)}%`;
+        renderCanvas();
+      });
+      fopInp.addEventListener("change", pushHistory);
+      fopField.appendChild(fopLbl); fopField.appendChild(fopInp);
+      card.appendChild(fopField);
+
+      if (sel.kind === "rect" || sel.kind === "roundRect") {
+        const radField = document.createElement("div");
+        radField.className = "field";
+        const radVal = document.createElement("strong");
+        radVal.textContent = `${sel.radius ?? 0} px`;
+        const radLbl = document.createElement("label");
+        radLbl.innerHTML = `<span>Bo góc hình</span>`;
+        radLbl.appendChild(radVal);
+        const radInp = document.createElement("input");
+        radInp.type = "range"; radInp.min = "0"; radInp.max = "60"; radInp.step = "1"; radInp.value = String(sel.radius ?? 0);
+        radInp.addEventListener("input", (e) => {
+          sel.radius = Number(e.target.value);
+          radVal.textContent = `${sel.radius} px`;
+          renderCanvas();
+        });
+        radInp.addEventListener("change", pushHistory);
+        radField.appendChild(radLbl); radField.appendChild(radInp);
+        card.appendChild(radField);
+      }
+
+      const rotField = document.createElement("div");
+      rotField.className = "field";
+      const rotVal = document.createElement("strong");
+      rotVal.textContent = `${sel.rotation ?? 0}°`;
+      const rotLbl = document.createElement("label");
+      rotLbl.innerHTML = `<span>Góc xoay</span>`;
+      rotLbl.appendChild(rotVal);
+      const rotInp = document.createElement("input");
+      rotInp.type = "range"; rotInp.min = "-180"; rotInp.max = "180"; rotInp.step = "5"; rotInp.value = String(sel.rotation ?? 0);
+      rotInp.addEventListener("input", (e) => {
+        sel.rotation = Number(e.target.value);
+        rotVal.textContent = `${sel.rotation}°`;
+        renderCanvas();
+      });
+      rotInp.addEventListener("change", pushHistory);
+      rotField.appendChild(rotLbl); rotField.appendChild(rotInp);
+      card.appendChild(rotField);
+    }
+
+    // Overall opacity
+    const opField = document.createElement("div");
+    opField.className = "field";
+    const opVal = document.createElement("strong");
+    opVal.textContent = `${Math.round((sel.opacity ?? 1) * 100)}%`;
+    const opLbl = document.createElement("label");
+    opLbl.innerHTML = `<span>Độ rõ tổng thể</span>`;
+    opLbl.appendChild(opVal);
+    const opInp = document.createElement("input");
+    opInp.type = "range"; opInp.min = "0.1"; opInp.max = "1"; opInp.step = "0.05"; opInp.value = String(sel.opacity ?? 1);
+    opInp.addEventListener("input", (e) => {
+      sel.opacity = Number(e.target.value);
+      opVal.textContent = `${Math.round(sel.opacity * 100)}%`;
+      renderCanvas();
+    });
+    opInp.addEventListener("change", pushHistory);
+    opField.appendChild(opLbl); opField.appendChild(opInp);
+    card.appendChild(opField);
+
+    // Optional text inside shape / midpoint label on line
+    if (!meta.isPen) {
+      const lblField = document.createElement("div");
+      lblField.className = "field";
+      lblField.innerHTML = `<label>${meta.isLine ? "Nhãn giữa đường (tùy chọn)" : "Chữ bên trong hình (tùy chọn)"}</label>`;
+      const ta = document.createElement("textarea");
+      ta.value = sel.label ?? "";
+      ta.placeholder = "Nhập chữ...";
+      ta.addEventListener("input", (e) => {
+        sel.label = e.target.value;
+        renderCanvas();
+        clearTimeout(inputHistoryTimer);
+        inputHistoryTimer = setTimeout(pushHistory, 350);
+      });
+      lblField.appendChild(ta);
+      card.appendChild(lblField);
+
+      const txtCfg = document.createElement("div");
+      txtCfg.className = "grid-2 field";
+      const fsWrap = document.createElement("div");
+      fsWrap.innerHTML = `<label>Cỡ chữ (px)</label>`;
+      const fsInp = document.createElement("input");
+      fsInp.type = "number"; fsInp.min = "8"; fsInp.max = "48"; fsInp.value = String(sel.labelSize ?? 14);
+      fsInp.addEventListener("input", (e) => {
+        sel.labelSize = Math.max(8, Math.min(48, Number(e.target.value) || 14));
+        renderCanvas();
+      });
+      fsInp.addEventListener("change", pushHistory);
+      fsWrap.appendChild(fsInp);
+
+      const lcWrap = document.createElement("div");
+      lcWrap.innerHTML = `<label>Màu chữ</label>`;
+      const lcSel = document.createElement("select");
+      [
+        ["obsidian", "Graphite Obsidian"],
+        ["duocK", "Petrol Teal"],
+        ["duocS", "Turquoise đậm"],
+        ["learner", "Plum (Người học)"],
+        ["expert", "Bronze (Chuyên gia)"],
+        ["#FFFFFF", "Trắng"],
+      ].forEach(([v, t]) => lcSel.add(new Option(t, v, false, (sel.labelColor || "obsidian") === v)));
+      lcSel.addEventListener("change", (e) => { sel.labelColor = e.target.value; renderCanvas(); pushHistory(); });
+      lcWrap.appendChild(lcSel);
+      txtCfg.appendChild(fsWrap); txtCfg.appendChild(lcWrap);
+      card.appendChild(txtCfg);
+    }
+
+    panes.shapes.appendChild(card);
+  }
+
+  // 3. List of existing shapes
+  const listCard = document.createElement("div");
+  listCard.className = "section-card";
+  const lHead = document.createElement("h3");
+  lHead.className = "section-title";
+  lHead.innerHTML = `<span>Các hình đã thêm (${shapes.length})</span>`;
+  if (shapes.length > 0) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "danger-btn";
+    clearBtn.textContent = "Xóa hết";
+    clearBtn.addEventListener("click", () => {
+      state.shapes = [];
+      if (selectedId?.startsWith("shape:")) selectedId = null;
+      renderShapesPane();
+      renderCanvas();
+      pushHistory();
+      showToast("Đã xóa toàn bộ hình vẽ tùy chỉnh");
+    });
+    lHead.appendChild(clearBtn);
+  }
+  listCard.appendChild(lHead);
+
+  if (shapes.length === 0) {
+    const empty = document.createElement("div");
+    empty.style.color = "#666B6D";
+    empty.style.fontSize = "11.5px";
+    empty.textContent = "Chưa có hình hay nét vẽ nào. Chọn công cụ phía trên để kéo vẽ trực tiếp hoặc nhấn nút chèn nhanh.";
+    listCard.appendChild(empty);
+  } else {
+    [...shapes].reverse().forEach((s) => {
+      const meta = SHAPE_META[s.kind] || SHAPE_META.rect;
+      const item = document.createElement("div");
+      item.className = "shape-list-item" + (selectedId === `shape:${s.id}` ? " selected" : "");
+      item.addEventListener("click", () => {
+        selectedId = `shape:${s.id}`;
+        statusSelected.textContent = `Đang chọn: ${meta.label}`;
+        renderShapesPane();
+        renderCanvas();
+      });
+
+      const left = document.createElement("div");
+      left.className = "shape-list-meta";
+      const dot = document.createElement("span");
+      dot.className = "shape-dot";
+      dot.style.background = s.fill && s.fill !== "none" ? resolvePreviewHex(s.fill) : resolvePreviewHex(s.stroke);
+      const title = document.createElement("span");
+      title.className = "shape-list-title";
+      title.textContent = `${meta.icon} ${s.label ? s.label.replaceAll("\n", " ") : meta.label}${s.zLayer === "back" ? " (sau)" : ""}${s.locked ? " 🔒" : ""}`;
+      left.appendChild(dot); left.appendChild(title);
+
+      const acts = document.createElement("div");
+      acts.className = "shape-list-actions";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "tiny-icon-btn del";
+      del.title = "Xóa";
+      del.textContent = "✕";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.shapes = state.shapes.filter((x) => x.id !== s.id);
+        if (selectedId === `shape:${s.id}`) selectedId = null;
+        renderShapesPane(); renderCanvas(); pushHistory();
+      });
+      acts.appendChild(del);
+      item.appendChild(left); item.appendChild(acts);
+      listCard.appendChild(item);
+    });
+  }
+  panes.shapes.appendChild(listCard);
+}
+
 function renderAllPanes() {
   renderContentPane();
   renderColorsPane();
   renderLayoutPane();
   renderLayersPane();
+  renderShapesPane();
   renderNotesPane();
 }
 
@@ -816,15 +1438,57 @@ function clientToSvg(clientX, clientY) {
 }
 
 svgEl.addEventListener("pointerdown", (e) => {
+  const rawPt = clientToSvg(e.clientX, e.clientY);
+  const snap = (v) => (state.layers.snapGrid ? Math.round(v / 10) * 10 : v);
+
+  // A. Drawing Tool Mode (click-and-drag create shape/line/pen)
+  if (activeTool !== "select") {
+    const startX = snap(rawPt.x);
+    const startY = snap(rawPt.y);
+    previewShape = createShapeObject(activeTool, startX, startY, startX, startY);
+    dragCtx = {
+      type: "draw",
+      tool: activeTool,
+      startX,
+      startY,
+      moved: false,
+    };
+    svgEl.setPointerCapture(e.pointerId);
+    renderCanvas();
+    return;
+  }
+
+  // B. Shape resize or endpoint handle
+  const handleEl = e.target.closest("[data-shape-handle]");
+  if (handleEl) {
+    const [sid, hKey] = handleEl.dataset.shapeHandle.split(":");
+    const shape = (state.shapes || []).find((s) => s.id === sid);
+    if (shape && !shape.locked) {
+      dragCtx = {
+        type: "shapeHandle",
+        shape,
+        handle: hKey,
+        start: rawPt,
+        orig: structuredClone(shape),
+        moved: false,
+      };
+      svgEl.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
+
+  // C. Standard Selection / Dragging
   const dragEl = e.target.closest("[data-drag]");
   const nodeEl = e.target.closest("[data-node]");
   if (!nodeEl && !dragEl) {
     setSelected(null, false);
+    if (activeTab === "shapes") renderShapesPane();
     return;
   }
 
   const nodeId = nodeEl ? nodeEl.dataset.node : dragEl.dataset.drag;
   setSelected(nodeId, false);
+  if (nodeId.startsWith("shape:") && activeTab === "shapes") renderShapesPane();
 
   if (!dragEl) {
     setSelected(nodeId, true);
@@ -832,15 +1496,23 @@ svgEl.addEventListener("pointerdown", (e) => {
   }
 
   const dragKey = dragEl.dataset.drag;
-  const start = clientToSvg(e.clientX, e.clientY);
-  if (dragKey.startsWith("note:")) {
+  if (dragKey.startsWith("shape:")) {
+    const id = dragKey.slice(6);
+    const shape = (state.shapes || []).find((s) => s.id === id);
+    if (!shape) return;
+    if (shape.locked) {
+      setSelected(dragKey, true);
+      return;
+    }
+    dragCtx = { type: "shapeMove", shape, start: rawPt, orig: structuredClone(shape), moved: false };
+  } else if (dragKey.startsWith("note:")) {
     const id = dragKey.slice(5);
     const note = state.annotations.find((n) => n.id === id);
     if (!note) return;
-    dragCtx = { type: "note", note, start, origX: note.x, origY: note.y, moved: false };
+    dragCtx = { type: "note", note, start: rawPt, origX: note.x, origY: note.y, moved: false };
   } else {
     const cur = state.offsets[dragKey] || { dx: 0, dy: 0 };
-    dragCtx = { type: "node", key: dragKey, start, origX: cur.dx, origY: cur.dy, moved: false };
+    dragCtx = { type: "node", key: dragKey, start: rawPt, origX: cur.dx, origY: cur.dy, moved: false };
   }
   svgEl.setPointerCapture(e.pointerId);
 });
@@ -848,9 +1520,87 @@ svgEl.addEventListener("pointerdown", (e) => {
 svgEl.addEventListener("pointermove", (e) => {
   if (!dragCtx) return;
   const cur = clientToSvg(e.clientX, e.clientY);
+  const snap = (v) => (state.layers.snapGrid ? Math.round(v / 10) * 10 : v);
+
+  if (dragCtx.type === "draw" && previewShape) {
+    const cx = snap(Math.max(10, Math.min(1750, cur.x)));
+    const cy = snap(Math.max(10, Math.min(1050, cur.y)));
+    if (Math.hypot(cx - dragCtx.startX, cy - dragCtx.startY) > 6) dragCtx.moved = true;
+
+    if (dragCtx.tool === "pen") {
+      const last = previewShape.points[previewShape.points.length - 1];
+      if (Math.hypot(cur.x - last.x, cur.y - last.y) >= 3) {
+        previewShape.points.push({ x: Math.max(10, Math.min(1750, cur.x)), y: Math.max(10, Math.min(1050, cur.y)) });
+      }
+    } else if (SHAPE_META[dragCtx.tool]?.isLine) {
+      let ex = cx, ey = cy;
+      if (e.shiftKey) {
+        const dx = ex - dragCtx.startX, dy = ey - dragCtx.startY;
+        const len = Math.hypot(dx, dy);
+        const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+        ex = dragCtx.startX + Math.cos(angle) * len;
+        ey = dragCtx.startY + Math.sin(angle) * len;
+      }
+      previewShape.x2 = ex;
+      previewShape.y2 = ey;
+    } else {
+      let w = cx - dragCtx.startX;
+      let h = cy - dragCtx.startY;
+      if (e.shiftKey) {
+        const sz = Math.max(Math.abs(w), Math.abs(h));
+        w = w < 0 ? -sz : sz;
+        h = h < 0 ? -sz : sz;
+      }
+      previewShape.x = w < 0 ? dragCtx.startX + w : dragCtx.startX;
+      previewShape.y = h < 0 ? dragCtx.startY + h : dragCtx.startY;
+      previewShape.w = Math.max(4, Math.abs(w));
+      previewShape.h = Math.max(4, Math.abs(h));
+    }
+    renderDiagram(svgEl, state, selectedId, previewShape);
+    return;
+  }
+
+  if (dragCtx.type === "shapeHandle") {
+    dragCtx.moved = true;
+    const s = dragCtx.shape;
+    const o = dragCtx.orig;
+    const hx = snap(Math.max(10, Math.min(1750, cur.x)));
+    const hy = snap(Math.max(10, Math.min(1050, cur.y)));
+    if (dragCtx.handle === "p1") {
+      s.x1 = hx; s.y1 = hy;
+    } else if (dragCtx.handle === "p2") {
+      s.x2 = hx; s.y2 = hy;
+    } else {
+      let left = o.x, right = o.x + o.w, top = o.y, bot = o.y + o.h;
+      if (dragCtx.handle.includes("w")) left = Math.min(right - 16, hx);
+      if (dragCtx.handle.includes("e")) right = Math.max(left + 16, hx);
+      if (dragCtx.handle.includes("n")) top = Math.min(bot - 16, hy);
+      if (dragCtx.handle.includes("s")) bot = Math.max(top + 16, hy);
+      s.x = left; s.y = top; s.w = right - left; s.h = bot - top;
+    }
+    renderDiagram(svgEl, state, selectedId);
+    return;
+  }
+
   let deltaX = cur.x - dragCtx.start.x;
   let deltaY = cur.y - dragCtx.start.y;
   if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) dragCtx.moved = true;
+
+  if (dragCtx.type === "shapeMove") {
+    const s = dragCtx.shape;
+    const o = dragCtx.orig;
+    const dx = state.layers.snapGrid ? Math.round(deltaX / 10) * 10 : deltaX;
+    const dy = state.layers.snapGrid ? Math.round(deltaY / 10) * 10 : deltaY;
+    if (SHAPE_META[s.kind]?.isLine) {
+      s.x1 = o.x1 + dx; s.y1 = o.y1 + dy; s.x2 = o.x2 + dx; s.y2 = o.y2 + dy;
+    } else if (s.kind === "pen") {
+      s.points = o.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    } else {
+      s.x = o.x + dx; s.y = o.y + dy;
+    }
+    renderDiagram(svgEl, state, selectedId);
+    return;
+  }
 
   if (dragCtx.type === "note") {
     let nx = dragCtx.origX + deltaX;
@@ -885,6 +1635,48 @@ svgEl.addEventListener("pointerup", (e) => {
   } catch {
     // ignore
   }
+
+  if (ctx.type === "draw" && previewShape) {
+    const newShape = previewShape;
+    previewShape = null;
+    if (!ctx.moved) {
+      // Single click drops a sensible default size centered at click point
+      if (SHAPE_META[newShape.kind]?.isLine) {
+        newShape.x1 = ctx.startX - 90; newShape.y1 = ctx.startY;
+        newShape.x2 = ctx.startX + 90; newShape.y2 = ctx.startY;
+      } else if (newShape.kind === "pen") {
+        // Skip tiny single-dot accidental tap
+        renderCanvas();
+        return;
+      } else {
+        newShape.x = ctx.startX - 75; newShape.y = ctx.startY - 42;
+        newShape.w = 150; newShape.h = 84;
+      }
+    }
+    state.shapes.push(newShape);
+    state.layers.shapes = true;
+    selectedId = `shape:${newShape.id}`;
+    if (newShape.kind !== "pen") setTool("select");
+    setActiveTab("shapes");
+    renderShapesPane();
+    renderLayersPane();
+    renderCanvas();
+    pushHistory();
+    showToast(`Đã vẽ ${SHAPE_META[newShape.kind]?.label || "hình"} — chỉnh chi tiết ở bảng bên phải`);
+    return;
+  }
+
+  if (ctx.type === "shapeHandle" || ctx.type === "shapeMove") {
+    if (ctx.moved) {
+      scheduleSave();
+      pushHistory();
+      if (activeTab === "shapes") renderShapesPane();
+    } else if (ctx.shape) {
+      setSelected(`shape:${ctx.shape.id}`, true);
+    }
+    return;
+  }
+
   if (ctx.moved) {
     scheduleSave();
     pushHistory();
@@ -967,6 +1759,12 @@ document.querySelectorAll(".step-btn").forEach((btn) => {
   btn.addEventListener("click", () => applyStepReveal(Number(btn.dataset.step)));
 });
 
+if (drawToolbar) {
+  drawToolbar.querySelectorAll(".tool-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setTool(btn.dataset.tool));
+  });
+}
+
 // Export dropdown
 btnExportMenu.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -1043,7 +1841,40 @@ document.addEventListener("keydown", (e) => {
 
   if (e.key === "Escape") {
     exportDropdown.classList.add("hidden");
-    setSelected(null, false);
+    if (activeTool !== "select") {
+      setTool("select");
+      renderCanvas();
+    } else {
+      setSelected(null, false);
+      if (activeTab === "shapes") renderShapesPane();
+    }
+    return;
+  }
+  if (!typing && e.key.toLowerCase() === "v" && !mod) {
+    setTool("select");
+    return;
+  }
+  if (!typing && (e.key === "Delete" || e.key === "Backspace")) {
+    if (selectedId?.startsWith("shape:")) {
+      e.preventDefault();
+      deleteSelectedShape();
+    } else if (selectedId?.startsWith("note:")) {
+      e.preventDefault();
+      const nid = selectedId.slice(5);
+      state.annotations = state.annotations.filter((n) => n.id !== nid);
+      selectedId = null;
+      renderNotesPane();
+      renderCanvas();
+      pushHistory();
+    }
+    return;
+  }
+  if (!typing && mod && e.key.toLowerCase() === "d") {
+    const sh = getSelectedShape();
+    if (sh) {
+      e.preventDefault();
+      duplicateShape(sh);
+    }
     return;
   }
   if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {

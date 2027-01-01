@@ -269,6 +269,69 @@ html, body {
   color: var(--ui-accent-dark);
 }
 
+/* Drawing & Shape Toolbar */
+.draw-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 12px;
+  background: #f8fbfb;
+  border-bottom: 1px solid var(--ui-border);
+  flex-wrap: wrap;
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 10.6px;
+  font-weight: 600;
+  line-height: 1;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.tool-btn:hover:not(.active) {
+  background: #fff;
+  border-color: var(--ui-border);
+  color: var(--ui-accent-dark);
+}
+
+.tool-btn.active {
+  background: var(--ui-accent-dark);
+  border-color: var(--ui-accent-dark);
+  color: #fff;
+}
+
+.tool-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border);
+  margin: 0 3px;
+}
+
+.draw-hint {
+  margin-left: auto;
+  font-size: 10.8px;
+  font-weight: 600;
+  color: var(--ui-accent-dark);
+  background: var(--ui-accent-tint);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+#diagramSvg.mode-draw { cursor: crosshair; }
+#diagramSvg .resize-handle { cursor: nwse-resize; }
+#diagramSvg .resize-handle[data-handle="ne"],
+#diagramSvg .resize-handle[data-handle="sw"] { cursor: nesw-resize; }
+#diagramSvg .endpoint-handle { cursor: move; }
+
 .viewport {
   flex: 1;
   display: flex;
@@ -339,21 +402,22 @@ html, body {
 
 .tab-bar {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   background: var(--ui-surface);
   border-bottom: 1px solid var(--ui-border);
   flex-shrink: 0;
 }
 
 .tab-btn {
-  padding: 10px 4px;
-  font-size: 11.2px;
+  padding: 10px 2px;
+  font-size: 10.5px;
   font-weight: 700;
   border: none;
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--ui-muted);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .tab-btn.active {
@@ -594,11 +658,180 @@ html, body {
   .toolbar-group { padding-left: 0; border-left: none; }
 }
 
+/* === Shape Inspector Helpers === */
+.quick-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.quick-shape-btn {
+  padding: 6px 4px;
+  font-size: 10.6px;
+  font-weight: 600;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+
+.quick-shape-btn:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent-dark);
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mini-btn {
+  flex: 1;
+  min-width: 56px;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--ui-border);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+
+.mini-btn:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent-dark);
+}
+
+.swatch-row {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  flex-wrap: nowrap;
+  margin-top: 4px;
+}
+
+.swatch-pick {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+  padding: 0;
+  background: #fff;
+}
+
+.swatch-pick.is-none {
+  background: linear-gradient(135deg, #fff 44%, #dc2626 45%, #dc2626 55%, #fff 56%);
+}
+
+.swatch-pick.active {
+  outline: 2px solid var(--ui-accent-dark);
+  outline-offset: 1px;
+}
+
+.shape-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: #fafcfb;
+  margin-bottom: 5px;
+  cursor: pointer;
+  font-size: 11.2px;
+}
+
+.shape-list-item.selected {
+  border-color: var(--ui-accent-bright);
+  background: var(--ui-accent-tint);
+}
+
+.shape-list-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.shape-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.shape-list-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.shape-list-actions {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.tiny-icon-btn {
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  color: var(--ui-ink);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.tiny-icon-btn:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-dark);
+}
+
+.tiny-icon-btn.del:hover {
+  border-color: #d9b5b5;
+  color: #9b1c1c;
+  background: #fdf3f3;
+}
+
+.field input[type="number"] {
+  width: 100%;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 11.5px;
+  font-family: var(--font-ui);
+  color: var(--ui-ink);
+  background: #fff;
+}
+
 /* === Clean Vector PDF Print Export === */
 @media print {
   @page { size: landscape; margin: 0.3in; }
   html, body { height: auto; overflow: visible; background: #fff !important; }
-  .topbar, .inspector, .step-strip, .statusbar, .toast { display: none !important; }
+  .topbar, .inspector, .step-strip, .draw-toolbar, .statusbar, .toast { display: none !important; }
   .workspace, .stage, .viewport {
     display: block !important;
     padding: 0 !important;

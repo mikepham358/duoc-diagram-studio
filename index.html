@@ -81,6 +81,25 @@
           <button class="step-btn active" data-step="5">5. Toàn bộ</button>
         </div>
 
+        <div class="draw-toolbar" id="drawToolbar" role="toolbar" aria-label="Drawing and shape tools">
+          <span class="step-label">Vẽ:</span>
+          <button class="tool-btn active" data-tool="select" title="Chọn & kéo thả (V / Esc)">↖ Chọn</button>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button class="tool-btn" data-tool="rect" title="Hình chữ nhật">▭ Chữ nhật</button>
+          <button class="tool-btn" data-tool="roundRect" title="Hình chữ nhật bo góc">▢ Bo góc</button>
+          <button class="tool-btn" data-tool="ellipse" title="Hình tròn / Oval">◯ Oval</button>
+          <button class="tool-btn" data-tool="diamond" title="Hình thoi">◇ Thoi</button>
+          <button class="tool-btn" data-tool="triangle" title="Hình tam giác">△ Tam giác</button>
+          <button class="tool-btn" data-tool="hexagon" title="Hình lục giác">⬡ Lục giác</button>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button class="tool-btn" data-tool="line" title="Đường thẳng">╱ Thẳng</button>
+          <button class="tool-btn" data-tool="arrow" title="Mũi tên">→ Mũi tên</button>
+          <button class="tool-btn" data-tool="doubleArrow" title="Mũi tên hai chiều">↔ 2 chiều</button>
+          <button class="tool-btn" data-tool="elbow" title="Đường gấp khúc vuông góc">↳ Gấp khúc</button>
+          <button class="tool-btn" data-tool="pen" title="Vẽ nét tự do (Freehand)">✎ Tự do</button>
+          <span class="draw-hint hidden" id="drawHint">Kéo trên sơ đồ để vẽ · Giữ Shift để cân đối · Esc về Chọn</span>
+        </div>
+
         <div class="viewport" id="viewport">
           <div class="canvas-frame" id="canvasFrame">
             <svg id="diagramSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1060" width="1760" height="1060" role="img" aria-label="ĐƯỢC Paradigm Diagram"></svg>
@@ -100,6 +119,7 @@
           <button class="tab-btn" data-tab="colors" role="tab">Màu sắc</button>
           <button class="tab-btn" data-tab="layout" role="tab">Bố cục</button>
           <button class="tab-btn" data-tab="layers" role="tab">Hiển thị</button>
+          <button class="tab-btn" data-tab="shapes" role="tab">Hình vẽ</button>
           <button class="tab-btn" data-tab="notes" role="tab">Ghi chú</button>
         </nav>
 
@@ -116,7 +136,10 @@
           <!-- TAB 4: LAYERS -->
           <div class="tab-pane" id="pane-layers" role="tabpanel"></div>
 
-          <!-- TAB 5: ANNOTATIONS -->
+          <!-- TAB 5: SHAPES & STROKES -->
+          <div class="tab-pane" id="pane-shapes" role="tabpanel"></div>
+
+          <!-- TAB 6: ANNOTATIONS -->
           <div class="tab-pane" id="pane-notes" role="tabpanel"></div>
         </div>
       </aside>

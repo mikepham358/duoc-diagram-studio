@@ -55,7 +55,196 @@ function arcPath(cx, cy, r, startDeg, endDeg) {
 }
 
 function resolveColor(colors, key) {
+  if (!key || key === "none") return "none";
   return colors[key] || key || "#12A8AE";
+}
+
+function shapeDashArray(dashKey, strokeWidth = 2) {
+  const sw = Math.max(1, Number(strokeWidth) || 2);
+  if (dashKey === "dashed") return `${fmt(sw * 4)},${fmt(sw * 2.6)}`;
+  if (dashKey === "dotted") return `${fmt(Math.max(1, sw * 0.9))},${fmt(sw * 2.2)}`;
+  if (dashKey === "dashdot") return `${fmt(sw * 4.5)},${fmt(sw * 2.1)},${fmt(Math.max(1, sw * 0.9))},${fmt(sw * 2.1)}`;
+  return "";
+}
+
+export function getShapeBounds(s) {
+  if (["line", "arrow", "doubleArrow", "elbow"].includes(s.kind)) {
+    const minX = Math.min(s.x1, s.x2);
+    const minY = Math.min(s.y1, s.y2);
+    return { x: minX, y: minY, w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) };
+  }
+  if (s.kind === "pen" && Array.isArray(s.points) && s.points.length > 0) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of s.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { x: minX, y: minY, w: Math.max(4, maxX - minX), h: Math.max(4, maxY - minY) };
+  }
+  return { x: s.x ?? 0, y: s.y ?? 0, w: Math.max(4, s.w ?? 100), h: Math.max(4, s.h ?? 60) };
+}
+
+function shapeMarkerDefs(shapes, colors) {
+  const out = [];
+  for (const s of shapes) {
+    if (!["line", "arrow", "doubleArrow", "elbow", "pen"].includes(s.kind)) continue;
+    const stroke = resolveColor(colors, s.stroke || "duocPrimary");
+    if (stroke === "none") continue;
+    const sw = Math.max(1, Number(s.strokeWidth) || 2.5);
+    const sz = Math.max(7, sw * 3.8);
+    if (s.markerStart === "arrow") {
+      out.push(`<marker id="sm-${esc(s.id)}-s" viewBox="0 0 12 10" refX="1.8" refY="5" markerWidth="${fmt(sz)}" markerHeight="${fmt(sz * 0.9)}" orient="auto" markerUnits="userSpaceOnUse"><path d="M11,0.8 L0.8,5 L11,9.2 Z" fill="${stroke}"/></marker>`);
+    } else if (s.markerStart === "dot") {
+      const ds = Math.max(5, sw * 2.5);
+      out.push(`<marker id="sm-${esc(s.id)}-s" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="${fmt(ds)}" markerHeight="${fmt(ds)}" orient="auto" markerUnits="userSpaceOnUse"><circle cx="5" cy="5" r="4" fill="${stroke}"/></marker>`);
+    }
+    if (s.markerEnd === "arrow") {
+      out.push(`<marker id="sm-${esc(s.id)}-e" viewBox="0 0 12 10" refX="10.2" refY="5" markerWidth="${fmt(sz)}" markerHeight="${fmt(sz * 0.9)}" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0.8 L11,5 L0,9.2 Z" fill="${stroke}"/></marker>`);
+    } else if (s.markerEnd === "dot") {
+      const ds = Math.max(5, sw * 2.5);
+      out.push(`<marker id="sm-${esc(s.id)}-e" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="${fmt(ds)}" markerHeight="${fmt(ds)}" orient="auto" markerUnits="userSpaceOnUse"><circle cx="5" cy="5" r="4" fill="${stroke}"/></marker>`);
+    }
+  }
+  return out.join("\n");
+}
+
+function buildPenPath(points, smooth = true) {
+  if (!Array.isArray(points) || points.length === 0) return "";
+  if (points.length === 1) {
+    return `M ${fmt(points[0].x)} ${fmt(points[0].y)} L ${fmt(points[0].x + 0.5)} ${fmt(points[0].y + 0.5)}`;
+  }
+  if (!smooth || points.length === 2) {
+    return points.map((p, i) => `${i === 0 ? "M" : "L"} ${fmt(p.x)} ${fmt(p.y)}`).join(" ");
+  }
+  let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const midX = (points[i].x + points[i + 1].x) / 2;
+    const midY = (points[i].y + points[i + 1].y) / 2;
+    d += ` Q ${fmt(points[i].x)} ${fmt(points[i].y)} ${fmt(midX)} ${fmt(midY)}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${fmt(last.x)} ${fmt(last.y)}`;
+  return d;
+}
+
+function renderCustomShape(s, colors, sans, selectedId, isExport, isPreview = false) {
+  const strokeCol = resolveColor(colors, s.stroke || "duocPrimary");
+  const fillCol = resolveColor(colors, s.fill ?? "none");
+  const sw = Math.max(0.5, Number(s.strokeWidth) || 2.5);
+  const fOp = s.fillOpacity ?? 1;
+  const op = s.opacity ?? 1;
+  const da = shapeDashArray(s.dash, sw);
+  const dashAttr = da ? ` stroke-dasharray="${da}"` : "";
+  const idAttr = isPreview ? "" : ` data-node="shape:${esc(s.id)}" data-drag="shape:${esc(s.id)}"`;
+  const clsAttr = isPreview ? ' pointer-events="none"' : (s.locked ? ' class="clickable"' : ' class="draggable"');
+  const opAttr = op < 1 ? ` opacity="${fmt(op)}"` : "";
+  const isSel = !isExport && !isPreview && selectedId === `shape:${s.id}`;
+  const labelText = s.label ? String(s.label) : "";
+  const labelCol = resolveColor(colors, s.labelColor || "obsidian");
+  const labelSize = Math.max(8, Number(s.labelSize) || 14);
+  const labelWeight = s.fontWeight || "600";
+
+  let geom = "";
+  let handles = "";
+  let labelEl = "";
+
+  if (["line", "arrow", "doubleArrow", "elbow"].includes(s.kind)) {
+    const x1 = s.x1 ?? 0, y1 = s.y1 ?? 0, x2 = s.x2 ?? 100, y2 = s.y2 ?? 0;
+    const msAttr = s.markerStart && s.markerStart !== "none" ? ` marker-start="url(#sm-${esc(s.id)}-s)"` : "";
+    const meAttr = s.markerEnd && s.markerEnd !== "none" ? ` marker-end="url(#sm-${esc(s.id)}-e)"` : "";
+    let d;
+    let mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    if (s.kind === "elbow") {
+      const midX = (x1 + x2) / 2;
+      d = `M ${fmt(x1)} ${fmt(y1)} L ${fmt(midX)} ${fmt(y1)} L ${fmt(midX)} ${fmt(y2)} L ${fmt(x2)} ${fmt(y2)}`;
+      mx = midX;
+      my = (y1 + y2) / 2;
+    } else if (s.curve === "curved") {
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const bend = Math.min(90, len * 0.24);
+      const cx = (x1 + x2) / 2 - (dy / len) * bend;
+      const cy = (y1 + y2) / 2 + (dx / len) * bend;
+      d = `M ${fmt(x1)} ${fmt(y1)} Q ${fmt(cx)} ${fmt(cy)} ${fmt(x2)} ${fmt(y2)}`;
+      mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+      my = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
+    } else {
+      d = `M ${fmt(x1)} ${fmt(y1)} L ${fmt(x2)} ${fmt(y2)}`;
+    }
+    const hitStroke = isPreview ? "" : `<path d="${d}" fill="none" stroke="transparent" stroke-width="${fmt(Math.max(14, sw + 10))}" stroke-linecap="round"/>`;
+    geom = `${hitStroke}<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${fmt(sw)}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${msAttr}${meAttr}/>`;
+
+    if (labelText) {
+      labelEl = pillLabel(mx, my - 2, labelText, labelSize, sans, labelCol, "rgba(255,255,255,0.92)");
+    }
+    if (isSel) {
+      handles = `<g pointer-events="all">
+        <line x1="${fmt(x1)}" y1="${fmt(y1)}" x2="${fmt(x2)}" y2="${fmt(y2)}" stroke="#12A8AE" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.5" pointer-events="none"/>
+        <circle cx="${fmt(x1)}" cy="${fmt(y1)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p1"/>
+        <circle cx="${fmt(x2)}" cy="${fmt(y2)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p2"/>
+      </g>`;
+    }
+    return `<g${idAttr}${clsAttr}${opAttr}>${geom}${labelEl}${handles}</g>`;
+  }
+
+  if (s.kind === "pen") {
+    const d = buildPenPath(s.points, s.smooth !== false);
+    const msAttr = s.markerStart && s.markerStart !== "none" ? ` marker-start="url(#sm-${esc(s.id)}-s)"` : "";
+    const meAttr = s.markerEnd && s.markerEnd !== "none" ? ` marker-end="url(#sm-${esc(s.id)}-e)"` : "";
+    const hitStroke = isPreview ? "" : `<path d="${d}" fill="none" stroke="transparent" stroke-width="${fmt(Math.max(14, sw + 10))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    geom = `${hitStroke}<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${fmt(sw)}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${msAttr}${meAttr}/>`;
+    if (isSel) {
+      const b = getShapeBounds(s);
+      handles = selectionRing(b.x, b.y, b.w, b.h, 4, "#0B6E73");
+    }
+    return `<g${idAttr}${clsAttr}${opAttr}>${geom}${handles}</g>`;
+  }
+
+  // Area shapes: rect, roundRect, ellipse, diamond, triangle, hexagon
+  const x = s.x ?? 0, y = s.y ?? 0, w = Math.max(8, s.w ?? 120), h = Math.max(8, s.h ?? 70);
+  const cx = x + w / 2, cy = y + h / 2;
+  const rot = Number(s.rotation) || 0;
+  const rotAttr = rot !== 0 ? ` transform="rotate(${fmt(rot)} ${fmt(cx)} ${fmt(cy)})"` : "";
+  const fillAttrs = fillCol === "none" ? `fill="none"` : `fill="${fillCol}" fill-opacity="${fmt(fOp)}"`;
+  const strokeAttrs = strokeCol === "none" ? `stroke="none"` : `stroke="${strokeCol}" stroke-width="${fmt(sw)}"${dashAttr}`;
+  const rx = s.kind === "roundRect" ? (s.radius ?? 14) : (s.radius ?? 0);
+
+  if (s.kind === "rect" || s.kind === "roundRect") {
+    geom = `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" rx="${fmt(Math.min(rx, w / 2, h / 2))}" ${fillAttrs} ${strokeAttrs}/>`;
+  } else if (s.kind === "ellipse") {
+    geom = `<ellipse cx="${fmt(cx)}" cy="${fmt(cy)}" rx="${fmt(w / 2)}" ry="${fmt(h / 2)}" ${fillAttrs} ${strokeAttrs}/>`;
+  } else if (s.kind === "diamond") {
+    const pts = `${fmt(cx)},${fmt(y)} ${fmt(x + w)},${fmt(cy)} ${fmt(cx)},${fmt(y + h)} ${fmt(x)},${fmt(cy)}`;
+    geom = `<polygon points="${pts}" ${fillAttrs} ${strokeAttrs} stroke-linejoin="round"/>`;
+  } else if (s.kind === "triangle") {
+    const pts = `${fmt(cx)},${fmt(y)} ${fmt(x + w)},${fmt(y + h)} ${fmt(x)},${fmt(y + h)}`;
+    geom = `<polygon points="${pts}" ${fillAttrs} ${strokeAttrs} stroke-linejoin="round"/>`;
+  } else if (s.kind === "hexagon") {
+    const inset = Math.min(w * 0.24, h * 0.45);
+    const pts = `${fmt(x + inset)},${fmt(y)} ${fmt(x + w - inset)},${fmt(y)} ${fmt(x + w)},${fmt(cy)} ${fmt(x + w - inset)},${fmt(y + h)} ${fmt(x + inset)},${fmt(y + h)} ${fmt(x)},${fmt(cy)}`;
+    geom = `<polygon points="${pts}" ${fillAttrs} ${strokeAttrs} stroke-linejoin="round"/>`;
+  }
+
+  if (labelText) {
+    labelEl = multilineText({ x: cx, y: cy, text: labelText, fontSize: labelSize, fontFamily: sans, fontWeight: labelWeight, fill: labelCol, lineHeight: 1.2 });
+  }
+
+  if (isSel) {
+    const corners = [
+      ["nw", x, y],
+      ["ne", x + w, y],
+      ["sw", x, y + h],
+      ["se", x + w, y + h],
+    ];
+    handles = `${selectionRing(x, y, w, h, 2, "#0B6E73")}
+      <g pointer-events="all">
+        ${corners.map(([hk, hx, hy]) => `<rect x="${fmt(hx - 6)}" y="${fmt(hy - 6)}" width="12" height="12" rx="2.5" fill="#FFFFFF" stroke="#0B6E73" stroke-width="2.2" class="resize-handle" data-handle="${hk}" data-shape-handle="${esc(s.id)}:${hk}"/>`).join("")}
+      </g>`;
+  }
+
+  return `<g${idAttr}${clsAttr}${opAttr}${rotAttr}>${geom}${labelEl}${handles}</g>`;
 }
 
 function selectionRing(x, y, w, h, rx, color = "#12A8AE") {
@@ -74,12 +263,14 @@ function pillLabel(x, y, text, fontSize, fontFamily, color, bg = "#FFFFFF") {
   </g>`;
 }
 
-export function buildSvgInner(state, selectedId = null, isExport = false) {
+export function buildSvgInner(state, selectedId = null, isExport = false, previewShape = null) {
   const c = state.colors;
   const L = state.layers;
   const st = state.style;
   const t = state.text;
   const off = state.offsets || {};
+  const shapes = Array.isArray(state.shapes) ? state.shapes : [];
+  const allShapesForDefs = previewShape ? [...shapes, previewShape] : shapes;
 
   const fs = (pt) => pt * PT * (st.fontScale ?? 1);
   const lw = (pt) => pt * PT * (st.strokeScale ?? 1);
@@ -154,6 +345,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false) {
     ${markerDef("arr-learner", c.learner, mScale * 0.92)}
     ${markerDef("arr-expert", c.expert, mScale * 0.92)}
     ${markerDef("arr-obsidian", c.obsidian, mScale * 1.05)}
+    ${shapeMarkerDefs(allShapesForDefs, c)}
   </defs>`;
 
   const parts = [defs];
@@ -193,6 +385,14 @@ export function buildSvgInner(state, selectedId = null, isExport = false) {
   // 2. Horizontal Band
   if (L.horizontalBand) {
     parts.push(`<rect x="45" y="${fmt(cy0 - 95)}" width="1273" height="190" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3.2, 2.4], st)}"/>`);
+  }
+
+  // 2b. Custom Shapes & Strokes (BACK layer — behind canonical nodes)
+  if (L.shapes !== false && shapes.length > 0) {
+    const backShapes = shapes.filter((s) => s.zLayer === "back");
+    if (backShapes.length > 0) {
+      parts.push(`<g data-layer="shapes-back">${backShapes.map((s) => renderCustomShape(s, c, sans, selectedId, isExport, false)).join("\n")}</g>`);
+    }
   }
 
   // 3. Two Symmetrical Dotted Ovals
@@ -476,17 +676,30 @@ export function buildSvgInner(state, selectedId = null, isExport = false) {
     parts.push(`<g>${notesSvg}</g>`);
   }
 
+  // 15. Custom Shapes & Strokes (FRONT layer — above canonical diagram)
+  if (L.shapes !== false && shapes.length > 0) {
+    const frontShapes = shapes.filter((s) => s.zLayer !== "back");
+    if (frontShapes.length > 0) {
+      parts.push(`<g data-layer="shapes-front">${frontShapes.map((s) => renderCustomShape(s, c, sans, selectedId, isExport, false)).join("\n")}</g>`);
+    }
+  }
+
+  // 16. Live Drawing Preview (editor only, never exported)
+  if (!isExport && previewShape) {
+    parts.push(`<g opacity="0.85" pointer-events="none">${renderCustomShape(previewShape, c, sans, null, false, true)}</g>`);
+  }
+
   return parts.join("\n");
 }
 
-export function renderDiagram(svgEl, state, selectedId = null) {
+export function renderDiagram(svgEl, state, selectedId = null, previewShape = null) {
   svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svgEl.setAttribute("width", String(W));
   svgEl.setAttribute("height", String(H));
-  svgEl.innerHTML = buildSvgInner(state, selectedId, false);
+  svgEl.innerHTML = buildSvgInner(state, selectedId, false, previewShape);
 }
 
 export function buildExportSvg(state) {
-  const inner = buildSvgInner(state, null, true);
+  const inner = buildSvgInner(state, null, true, null);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(state.text.title || "ĐƯỢC Paradigm Diagram")}">\n${inner}\n</svg>`;
 }

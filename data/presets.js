@@ -114,6 +114,7 @@ export const DEFAULT_LAYERS = {
   legendStrip: true,
   caption: true,
   annotations: true,
+  shapes: true,
   snapGrid: false,
 };
 
@@ -493,5 +494,6 @@ export function createInitialState(presetKey = "canonical_vi") {
     offsets: structuredClone(ZERO_OFFSETS),
     text: { ...preset.text },
     annotations: structuredClone(preset.annotations || []),
+    shapes: structuredClone(preset.shapes || []),
   };
 }

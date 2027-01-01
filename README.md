@@ -7,7 +7,8 @@ Interactive, zero-build vector diagram editor for **Phạm Bá Hồng Sơn's Can
 
 ## Features
 - **6 Built-in Presets:** Canonical `v1.4` (`VI` & `EN`), *K–12 AI Co-Governance (`JEC`)*, *STEM & Socratic AI*, *Adult EFL / Embodied*, and *Ph.D. Capstone & Policy*.
-- **Full Component Editing:** Click any node or use the 5-tab Inspector (*Content · Colors · Layout · Layers · Annotations*) to edit every title, label, equation, legend, caption, and custom badge live.
+- **Full Component Editing:** Click any node or use the 6-tab Inspector (*Content · Colors · Layout · Layers · Shapes · Notes*) to edit every title, label, equation, legend, caption, and custom badge live.
+- **Custom Shapes & Freehand Drawing Tools:** Draw directly on the canvas (Rectangle, Rounded Rect, Ellipse, Diamond, Triangle, Hexagon, Line, Arrow, Double Arrow, Elbow Connector, Smooth Freehand Pen) with resize/endpoint handles, dashed/dotted/dash-dot stroke styles, arrowheads/dots, curved lines, fill & stroke colors/opacity, rotation, z-layering (`front`/`back`), lock, duplicate (`Ctrl/⌘+D`), and delete (`Del`).
 - **5 Curated Palettes + Per-Role Hex Pickers:** Default *Luminous Turquoise (`v1.4`)*, *Dutch SLO Magenta (`v1.3`)*, *Oxford Sapphire*, *Emerald Monograph*, and *Grayscale Journal Print*.
 - **Direct Drag-and-Drop with Dynamic Connectors:** Move any major block on the canvas and watch orthogonal calipers, arrowheads, and halo bridges recompute cleanly in real time.
 - **Progressive Presentation Mode:** 5-step reveal toolbar (`1. Core → 2. Experts → 3. Learners → 4. Outcomes → 5. Full`) ideal for lectures, CIS briefings, and Ph.D. interviews.
