@@ -129,7 +129,18 @@ function buildPenPath(points, smooth = true) {
   return d;
 }
 
-function renderCustomShape(s, colors, sans, selectedId, isExport, isPreview = false) {
+function hasSel(selectedSet, id) {
+  return selectedSet && selectedSet.has(id);
+}
+
+function normalizeSelectedSet(selectedIds) {
+  if (!selectedIds) return new Set();
+  if (selectedIds instanceof Set) return selectedIds;
+  if (Array.isArray(selectedIds)) return new Set(selectedIds);
+  return new Set([selectedIds]);
+}
+
+function renderCustomShape(s, colors, sans, selectedSet, isExport, isPreview = false) {
   const strokeCol = resolveColor(colors, s.stroke || "duocPrimary");
   const fillCol = resolveColor(colors, s.fill ?? "none");
   const sw = Math.max(0.5, Number(s.strokeWidth) || 2.5);
@@ -140,7 +151,8 @@ function renderCustomShape(s, colors, sans, selectedId, isExport, isPreview = fa
   const idAttr = isPreview ? "" : ` data-node="shape:${esc(s.id)}" data-drag="shape:${esc(s.id)}"`;
   const clsAttr = isPreview ? ' pointer-events="none"' : (s.locked ? ' class="clickable"' : ' class="draggable"');
   const opAttr = op < 1 ? ` opacity="${fmt(op)}"` : "";
-  const isSel = !isExport && !isPreview && selectedId === `shape:${s.id}`;
+  const isSel = !isExport && !isPreview && hasSel(selectedSet, `shape:${s.id}`);
+  const showHandles = isSel && selectedSet.size === 1;
   const labelText = s.label ? String(s.label) : "";
   const labelCol = resolveColor(colors, s.labelColor || "obsidian");
   const labelSize = Math.max(8, Number(s.labelSize) || 14);
@@ -180,11 +192,13 @@ function renderCustomShape(s, colors, sans, selectedId, isExport, isPreview = fa
       labelEl = pillLabel(mx, my - 2, labelText, labelSize, sans, labelCol, "rgba(255,255,255,0.92)");
     }
     if (isSel) {
-      handles = `<g pointer-events="all">
-        <line x1="${fmt(x1)}" y1="${fmt(y1)}" x2="${fmt(x2)}" y2="${fmt(y2)}" stroke="#12A8AE" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.5" pointer-events="none"/>
-        <circle cx="${fmt(x1)}" cy="${fmt(y1)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p1"/>
-        <circle cx="${fmt(x2)}" cy="${fmt(y2)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p2"/>
-      </g>`;
+      handles = showHandles
+        ? `<g pointer-events="all">
+            <line x1="${fmt(x1)}" y1="${fmt(y1)}" x2="${fmt(x2)}" y2="${fmt(y2)}" stroke="#12A8AE" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.5" pointer-events="none"/>
+            <circle cx="${fmt(x1)}" cy="${fmt(y1)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p1"/>
+            <circle cx="${fmt(x2)}" cy="${fmt(y2)}" r="5.8" fill="#FFFFFF" fill-opacity="0.72" stroke="#0B6E73" stroke-width="2" class="endpoint-handle" data-shape-handle="${esc(s.id)}:p2"/>
+          </g>`
+        : `<line x1="${fmt(x1)}" y1="${fmt(y1)}" x2="${fmt(x2)}" y2="${fmt(y2)}" stroke="#DC2626" stroke-width="2" stroke-dasharray="5,4" opacity="0.75" pointer-events="none"/>`;
     }
     return `<g${idAttr}${clsAttr}${opAttr}>${geom}${labelEl}${handles}</g>`;
   }
@@ -238,10 +252,12 @@ function renderCustomShape(s, colors, sans, selectedId, isExport, isPreview = fa
       ["sw", x, y + h],
       ["se", x + w, y + h],
     ];
-    handles = `${selectionRing(x, y, w, h, 2, "#0B6E73")}
-      <g pointer-events="all">
-        ${corners.map(([hk, hx, hy]) => `<rect x="${fmt(hx - 6)}" y="${fmt(hy - 6)}" width="12" height="12" rx="2.5" fill="#FFFFFF" stroke="#0B6E73" stroke-width="2.2" class="resize-handle" data-handle="${hk}" data-shape-handle="${esc(s.id)}:${hk}"/>`).join("")}
-      </g>`;
+    handles = showHandles
+      ? `${selectionRing(x, y, w, h, 2, "#0B6E73")}
+          <g pointer-events="all">
+            ${corners.map(([hk, hx, hy]) => `<rect x="${fmt(hx - 6)}" y="${fmt(hy - 6)}" width="12" height="12" rx="2.5" fill="#FFFFFF" stroke="#0B6E73" stroke-width="2.2" class="resize-handle" data-handle="${hk}" data-shape-handle="${esc(s.id)}:${hk}"/>`).join("")}
+          </g>`
+      : selectionRing(x, y, w, h, 2, "#0B6E73");
   }
 
   return `<g${idAttr}${clsAttr}${opAttr}${rotAttr}>${geom}${labelEl}${handles}</g>`;
@@ -263,7 +279,8 @@ function pillLabel(x, y, text, fontSize, fontFamily, color, bg = "#FFFFFF") {
   </g>`;
 }
 
-export function buildSvgInner(state, selectedId = null, isExport = false, previewShape = null) {
+export function buildSvgInner(state, selectedIds = null, isExport = false, previewShape = null, marqueeBox = null) {
+  const selectedSet = normalizeSelectedSet(selectedIds);
   const c = state.colors;
   const L = state.layers;
   const st = state.style;
@@ -370,7 +387,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   // 1. Header
   if (L.header) {
     const badgeW = Math.max(122, String(t.badge || "").length * fs(7.5) * 0.62 + 20);
-    const sel = !isExport && selectedId === "header" ? selectionRing(40, 22, 1680, 96, 6, c.duocPrimary) : "";
+    const sel = !isExport && hasSel(selectedSet, "header") ? selectionRing(40, 22, 1680, 96, 6, c.duocPrimary) : "";
     parts.push(`<g data-node="header" class="clickable">
       ${sel}
       ${multilineText({ x: 45, y: 46, text: t.title, fontSize: fs(15), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
@@ -391,7 +408,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   if (L.shapes !== false && shapes.length > 0) {
     const backShapes = shapes.filter((s) => s.zLayer === "back");
     if (backShapes.length > 0) {
-      parts.push(`<g data-layer="shapes-back">${backShapes.map((s) => renderCustomShape(s, c, sans, selectedId, isExport, false)).join("\n")}</g>`);
+      parts.push(`<g data-layer="shapes-back">${backShapes.map((s) => renderCustomShape(s, c, sans, selectedSet, isExport, false)).join("\n")}</g>`);
     }
   }
 
@@ -404,7 +421,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   }
 
   if (L.ovalLabels) {
-    const sel = !isExport && selectedId === "ovals" ? selectionRing(lPole.cx - 48, cy0 + 112, 180, 44, 4, c.duocPrimary) : "";
+    const sel = !isExport && hasSel(selectedSet, "ovals") ? selectionRing(lPole.cx - 48, cy0 + 112, 180, 44, 4, c.duocPrimary) : "";
     parts.push(`<g data-node="ovals" class="clickable">
       ${sel}
       ${multilineText({ x: lPole.cx + 42, y: lPole.cy + 128, text: t.leftOvalTag, fontSize: fs(5.55), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, lineHeight: 1.18 })}
@@ -464,7 +481,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
     const rX = Math.max(rPole.duocX, learn.right + 40);
     const inhX = (lX + learn.left) / 2;
     const enaX = (rX + learn.right) / 2;
-    const sel = !isExport && selectedId === "learnersOuter" ? selectionRing(learn.left, learn.cy - lbH / 2, lbW, lbH, r, c.learner) : "";
+    const sel = !isExport && hasSel(selectedSet, "learnersOuter") ? selectionRing(learn.left, learn.cy - lbH / 2, lbW, lbH, r, c.learner) : "";
     parts.push(`<g pointer-events="none">
       <path d="M ${fmt(lPole.duocX)} ${fmt(lPole.top - 4)} L ${fmt(lPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.top - 4)}" fill="none" stroke="${c.learner}" stroke-width="${fmt(lw(1.7))}" stroke-dasharray="${dash([2.4, 1.8], st)}"/>
       <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.top - 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.top - 2)}" stroke="${c.learner}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-learner)"/>
@@ -487,7 +504,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
     const rX = Math.max(rPole.duocX, exp.right + 40);
     const desX = (lX + exp.left) / 2;
     const preX = (rX + exp.right) / 2;
-    const sel = !isExport && selectedId === "expertsOuter" ? selectionRing(exp.left, exp.cy - lbH / 2, lbW, lbH, r, c.expert) : "";
+    const sel = !isExport && hasSel(selectedSet, "expertsOuter") ? selectionRing(exp.left, exp.cy - lbH / 2, lbW, lbH, r, c.expert) : "";
     parts.push(`<g pointer-events="none">
       <path d="M ${fmt(lPole.duocX)} ${fmt(lPole.bottom + 4)} L ${fmt(lPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.bottom + 4)}" fill="none" stroke="${c.expert}" stroke-width="${fmt(lw(1.7))}" stroke-dasharray="${dash([2.4, 1.8], st)}"/>
       <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.bottom + 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.bottom + 2)}" stroke="${c.expert}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-expert)"/>
@@ -506,9 +523,9 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   }
 
   // 7. Left & Right Grammatical Pole Boxes
-  {
+  if (L.leftPole !== false) {
     const lShift = Math.max(-42, Math.min(28, (String(t.leftDuoc).length - String(t.leftRest).length) * 3.8));
-    const selL = !isExport && selectedId === "leftPole" ? selectionRing(lPole.left, lPole.top, boxW, boxH, r, c.duocS) : "";
+    const selL = !isExport && hasSel(selectedSet, "leftPole") ? selectionRing(lPole.left, lPole.top, boxW, boxH, r, c.duocS) : "";
     parts.push(`<g data-node="leftPole" data-drag="leftPole" class="draggable">
       ${selL}
       <rect x="${fmt(lPole.left)}" y="${fmt(lPole.top)}" width="${fmt(boxW)}" height="${fmt(boxH)}" rx="${fmt(r)}" fill="#FFFFFF" stroke="${c.duocS}" stroke-width="${fmt(lw(1.25))}"/>
@@ -516,9 +533,10 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
       <text x="${fmt(lPole.cx + lShift + 4)}" y="${fmt(lPole.cy - 11)}" font-family="${esc(sans)}" font-size="${fmt(fs(10.8))}" font-weight="700" fill="${c.obsidian}" text-anchor="start" dominant-baseline="central">${esc(t.leftRest)}</text>
       ${multilineText({ x: lPole.cx, y: lPole.cy + 25, text: t.leftSub, fontSize: fs(5.85), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted })}
     </g>`);
-
+  }
+  if (L.rightPole !== false) {
     const rShift = Math.max(-28, Math.min(42, (String(t.rightRest).length - String(t.rightDuoc).length) * 3.8));
-    const selR = !isExport && selectedId === "rightPole" ? selectionRing(rPole.left, rPole.top, boxW, boxH, r, c.duocS) : "";
+    const selR = !isExport && hasSel(selectedSet, "rightPole") ? selectionRing(rPole.left, rPole.top, boxW, boxH, r, c.duocS) : "";
     parts.push(`<g data-node="rightPole" data-drag="rightPole" class="draggable">
       ${selR}
       <rect x="${fmt(rPole.left)}" y="${fmt(rPole.top)}" width="${fmt(boxW)}" height="${fmt(boxH)}" rx="${fmt(r)}" fill="#FFFFFF" stroke="${c.duocS}" stroke-width="${fmt(lw(1.25))}"/>
@@ -530,7 +548,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
 
   // 8. Central Rotating Core: ĐƯỢC CHƯA?
   if (L.coreArcs) {
-    const sel = !isExport && selectedId === "core" ? `<circle cx="${fmt(core.cx)}" cy="${fmt(core.cy)}" r="${fmt(core.rArc + 14)}" fill="none" stroke="${c.duocPrimary}" stroke-width="2.4" stroke-dasharray="7,4" opacity="0.92" pointer-events="none"/>` : "";
+    const sel = !isExport && hasSel(selectedSet, "core") ? `<circle cx="${fmt(core.cx)}" cy="${fmt(core.cy)}" r="${fmt(core.rArc + 14)}" fill="none" stroke="${c.duocPrimary}" stroke-width="2.4" stroke-dasharray="7,4" opacity="0.92" pointer-events="none"/>` : "";
     const coreLines = String(t.coreSub || "").split("\n").length;
     const subY = coreLines >= 3 ? core.cy + 39 : core.cy + 35;
     parts.push(`<g data-node="core" data-drag="core" class="draggable">
@@ -547,7 +565,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
 
   // 9. Inner Vertical Outcomes (S Top, K Bottom)
   if (L.skillsInner) {
-    const sel = !isExport && selectedId === "skillsInner" ? selectionRing(sBox.x, sBox.y, sBox.w, sBox.h, r, c.duocS) : "";
+    const sel = !isExport && hasSel(selectedSet, "skillsInner") ? selectionRing(sBox.x, sBox.y, sBox.w, sBox.h, r, c.duocS) : "";
     parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy - core.rArc - 4)}" x2="${fmt(sBox.cx)}" y2="${fmt(sBox.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.8))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
     <g data-node="skillsInner" data-drag="skillsInner" class="draggable">
       ${sel}
@@ -561,7 +579,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   }
 
   if (L.knowledgeInner) {
-    const sel = !isExport && selectedId === "knowledgeInner" ? selectionRing(kBox.x, kBox.y, kBox.w, kBox.h, r, c.duocK) : "";
+    const sel = !isExport && hasSel(selectedSet, "knowledgeInner") ? selectionRing(kBox.x, kBox.y, kBox.w, kBox.h, r, c.duocK) : "";
     parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy + core.rArc + 4)}" x2="${fmt(kBox.cx)}" y2="${fmt(kBox.top - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.8))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
     <g data-node="knowledgeInner" data-drag="knowledgeInner" class="draggable">
       ${sel}
@@ -576,7 +594,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
 
   // 10. Right Horizontal Outcome: Attitude (A)
   if (L.attitudeRight) {
-    const sel = !isExport && selectedId === "attitudeRight" ? selectionRing(aBox.x, aBox.y, aBox.w, aBox.h, r, c.duocA) : "";
+    const sel = !isExport && hasSel(selectedSet, "attitudeRight") ? selectionRing(aBox.x, aBox.y, aBox.w, aBox.h, r, c.duocA) : "";
     parts.push(`<line x1="${fmt(rPole.right + 2)}" y1="${fmt(rPole.cy)}" x2="${fmt(aBox.x - 4)}" y2="${fmt(aBox.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
     <g data-node="attitudeRight" data-drag="attitudeRight" class="draggable">
       ${sel}
@@ -591,7 +609,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
 
   // 11. Far-Right Convergence Panel: Learner Competency
   if (L.competencyPanel) {
-    const sel = !isExport && selectedId === "competencyPanel" ? selectionRing(panel.x, panel.y, panel.w, panel.h, r, c.obsidian) : "";
+    const sel = !isExport && hasSel(selectedSet, "competencyPanel") ? selectionRing(panel.x, panel.y, panel.w, panel.h, r, c.obsidian) : "";
     const midArrow = L.attitudeRight
       ? `<line x1="${fmt(aBox.right + 2)}" y1="${fmt(aBox.cy)}" x2="${fmt(panel.x - 4)}" y2="${fmt(panel.cy)}" stroke="${c.duocA}" stroke-width="${fmt(lw(2.55))}" marker-end="url(#arr-duoc-a)" pointer-events="none"/>`
       : "";
@@ -640,7 +658,9 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
         ${multilineText({ x: sw.x + 23, y: 969, text: sw.label, fontSize: fs(5.75), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}`
       )
       .join("");
+    const selLeg = !isExport && hasSel(selectedSet, "legend") ? selectionRing(45, 944, 1670, 50, 6, c.duocPrimary) : "";
     parts.push(`<g data-node="legend" class="clickable">
+      ${selLeg}
       <rect x="45" y="944" width="1670" height="50" rx="${fmt(Math.min(r, 8))}" fill="${c.bandBg}" stroke="${c.lineMuted}" stroke-width="${fmt(lw(0.9))}"/>
       ${multilineText({ x: 68, y: 969, text: t.legendSeq, fontSize: fs(6.7), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
       ${swSvg}
@@ -649,7 +669,9 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
 
   // 13. Caption & Author Footer
   if (L.caption) {
+    const selFoot = !isExport && hasSel(selectedSet, "footer") ? selectionRing(40, 1014, 1680, 34, 4, c.duocPrimary) : "";
     parts.push(`<g data-node="footer" class="clickable">
+      ${selFoot}
       ${multilineText({ x: 45, y: 1031, text: t.caption, fontSize: fs(7.2), fontFamily: serif, fontStyle: "italic", fill: c.obsidian, anchor: "start" })}
       ${multilineText({ x: 1715, y: 1031, text: t.authorFooter, fontSize: fs(6.35), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, anchor: "end" })}
     </g>`);
@@ -665,7 +687,7 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
         const maxLen = Math.max(...lines.map((l) => l.length), 4);
         const nw = maxLen * fsize * 0.62 + 24;
         const nh = lines.length * fsize * 1.25 + 14;
-        const sel = !isExport && selectedId === `note:${note.id}` ? selectionRing(note.x - nw / 2, note.y - nh / 2, nw, nh, 12, "#1F2426") : "";
+        const sel = !isExport && hasSel(selectedSet, `note:${note.id}`) ? selectionRing(note.x - nw / 2, note.y - nh / 2, nw, nh, 12, "#1F2426") : "";
         return `<g data-node="note:${esc(note.id)}" data-drag="note:${esc(note.id)}" class="draggable">
           ${sel}
           <rect x="${fmt(note.x - nw / 2)}" y="${fmt(note.y - nh / 2)}" width="${fmt(nw)}" height="${fmt(nh)}" rx="${fmt(nh / 2)}" fill="${bg}" stroke="#FFFFFF" stroke-width="2"/>
@@ -680,26 +702,31 @@ export function buildSvgInner(state, selectedId = null, isExport = false, previe
   if (L.shapes !== false && shapes.length > 0) {
     const frontShapes = shapes.filter((s) => s.zLayer !== "back");
     if (frontShapes.length > 0) {
-      parts.push(`<g data-layer="shapes-front">${frontShapes.map((s) => renderCustomShape(s, c, sans, selectedId, isExport, false)).join("\n")}</g>`);
+      parts.push(`<g data-layer="shapes-front">${frontShapes.map((s) => renderCustomShape(s, c, sans, selectedSet, isExport, false)).join("\n")}</g>`);
     }
   }
 
   // 16. Live Drawing Preview (editor only, never exported)
   if (!isExport && previewShape) {
-    parts.push(`<g opacity="0.85" pointer-events="none">${renderCustomShape(previewShape, c, sans, null, false, true)}</g>`);
+    parts.push(`<g opacity="0.85" pointer-events="none">${renderCustomShape(previewShape, c, sans, new Set(), false, true)}</g>`);
+  }
+
+  // 17. Marquee Selection Box (editor only, never exported)
+  if (!isExport && marqueeBox && marqueeBox.w > 2 && marqueeBox.h > 2) {
+    parts.push(`<rect x="${fmt(marqueeBox.x)}" y="${fmt(marqueeBox.y)}" width="${fmt(marqueeBox.w)}" height="${fmt(marqueeBox.h)}" rx="3" fill="#12A8AE" fill-opacity="0.12" stroke="#0B6E73" stroke-width="1.8" stroke-dasharray="6,4" pointer-events="none"/>`);
   }
 
   return parts.join("\n");
 }
 
-export function renderDiagram(svgEl, state, selectedId = null, previewShape = null) {
+export function renderDiagram(svgEl, state, selectedIds = null, previewShape = null, marqueeBox = null) {
   svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svgEl.setAttribute("width", String(W));
   svgEl.setAttribute("height", String(H));
-  svgEl.innerHTML = buildSvgInner(state, selectedId, false, previewShape);
+  svgEl.innerHTML = buildSvgInner(state, selectedIds, false, previewShape, marqueeBox);
 }
 
 export function buildExportSvg(state) {
-  const inner = buildSvgInner(state, null, true, null);
+  const inner = buildSvgInner(state, null, true, null, null);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(state.text.title || "ĐƯỢC Paradigm Diagram")}">\n${inner}\n</svg>`;
 }

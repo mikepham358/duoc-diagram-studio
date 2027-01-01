@@ -140,6 +140,42 @@ html, body {
   cursor: not-allowed;
 }
 
+.danger-pill-btn {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #dc2626;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11.8px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s, opacity 0.14s;
+}
+
+.danger-pill-btn:hover:not(:disabled) {
+  background: #dc2626;
+  color: #fff;
+}
+
+.danger-pill-btn:disabled {
+  border-color: var(--ui-border);
+  background: #fff;
+  color: var(--ui-muted);
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.shape-check {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+}
+
 .pill-btn {
   padding: 0 10px;
   border: 1px solid var(--ui-border);

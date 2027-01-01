@@ -1,7 +1,7 @@
 // ĐƯỢC Paradigm Studio (v1.4) — Main Interactive Controller
-import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.5";
-import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js?v=1.5";
-import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.5";
+import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.6";
+import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js?v=1.6";
+import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.6";
 
 const STORAGE_KEY = "duoc_diagram_studio_v1_4";
 const MAX_HISTORY = 50;
@@ -160,6 +160,8 @@ const LAYER_LABELS = [
   ["horizontalBand", "Dải ngang chuyển tiếp"],
   ["ovals", "2 Oval nét chấm đối xứng"],
   ["ovalLabels", "Nhãn không gian dưới Oval"],
+  ["leftPole", "Cực trái (ĐƯỢC + Động từ)"],
+  ["rightPole", "Cực phải (Động từ + ĐƯỢC)"],
   ["coreArcs", "Lõi ĐƯỢC CHƯA? & mũi tên ngang"],
   ["learnersOuter", "Người học vòng ngoài (3)–(4)"],
   ["expertsOuter", "Chuyên gia vòng ngoài (1)–(2)"],
@@ -174,6 +176,23 @@ const LAYER_LABELS = [
   ["shapes", "Hình vẽ & nét vẽ tự do"],
   ["snapGrid", "Lưới căn chỉnh (chỉ khi chỉnh)"],
 ];
+
+const NODE_TO_LAYER = {
+  header: "header",
+  ovals: "ovalLabels",
+  core: "coreArcs",
+  leftPole: "leftPole",
+  rightPole: "rightPole",
+  learnersOuter: "learnersOuter",
+  expertsOuter: "expertsOuter",
+  skillsInner: "skillsInner",
+  knowledgeInner: "knowledgeInner",
+  attitudeRight: "attitudeRight",
+  competencyPanel: "competencyPanel",
+  mergeLabels: "mergeConnectors",
+  legend: "legendStrip",
+  footer: "caption",
+};
 
 const SHAPE_META = {
   rect: { label: "Chữ nhật", icon: "▭", isArea: true },
@@ -236,6 +255,8 @@ let state = loadState();
 let history = [structuredClone(state)];
 let historyIdx = 0;
 let selectedId = null;
+let selectedIds = new Set();
+let marqueeBox = null;
 let zoomMode = "fit"; // "fit" | numeric scale
 let zoomScale = 0.65;
 let activeTab = "content";
@@ -254,6 +275,7 @@ const drawHint = document.getElementById("drawHint");
 const presetSelect = document.getElementById("presetSelect");
 const btnUndo = document.getElementById("btnUndo");
 const btnRedo = document.getElementById("btnRedo");
+const btnDeleteSelected = document.getElementById("btnDeleteSelected");
 const btnReset = document.getElementById("btnReset");
 const btnZoomIn = document.getElementById("btnZoomIn");
 const btnZoomOut = document.getElementById("btnZoomOut");
@@ -341,10 +363,103 @@ function updateHistoryButtons() {
   btnRedo.disabled = historyIdx >= history.length - 1;
 }
 
+function syncSelectionUi() {
+  const count = selectedIds.size;
+  selectedId = count > 0 ? [...selectedIds][count - 1] : null;
+  if (btnDeleteSelected) {
+    btnDeleteSelected.disabled = count === 0;
+    btnDeleteSelected.textContent = count > 0 ? `🗑 Xóa (${count})` : "🗑 Xóa";
+  }
+  if (count === 0) {
+    if (activeTool === "select") {
+      statusSelected.textContent = "Nhấn chọn · Shift+Nhấn hoặc kéo quét chọn nhiều · Delete xóa";
+    }
+  } else if (count === 1) {
+    const only = selectedId;
+    if (only.startsWith("shape:")) {
+      const sh = getSelectedShape();
+      statusSelected.textContent = `Đang chọn: ${SHAPE_META[sh?.kind]?.label || "Hình vẽ"} (kéo góc/đầu · Shift+Nhấn chọn thêm · Delete xóa)`;
+    } else if (only.startsWith("note:")) {
+      statusSelected.textContent = "Đang chọn: Nhãn ghi chú (kéo di chuyển · Delete xóa)";
+    } else {
+      statusSelected.textContent = `Đang chọn: ${NODE_DISPLAY_NAMES[only] || only} (Delete để ẩn/xóa · Ctrl/⌘+Z hoàn tác)`;
+    }
+  } else {
+    statusSelected.textContent = `Đang chọn ${count} thành phần · Nhấn Delete hoặc nút 🗑 Xóa (${count}) để xóa tất cả`;
+  }
+}
+
+function clearSelection() {
+  selectedIds.clear();
+  selectedId = null;
+  syncSelectionUi();
+}
+
+function selectSingle(nodeId) {
+  selectedIds.clear();
+  if (nodeId) selectedIds.add(nodeId);
+  syncSelectionUi();
+}
+
+function deleteAllSelected() {
+  if (selectedIds.size === 0) return;
+  const targets = [...selectedIds];
+  let removedCustom = 0;
+  let hiddenLayers = 0;
+  const shapeIds = new Set();
+  const noteIds = new Set();
+
+  targets.forEach((id) => {
+    if (id.startsWith("shape:")) {
+      shapeIds.add(id.slice(6));
+    } else if (id.startsWith("note:")) {
+      noteIds.add(id.slice(5));
+    } else if (id === "ovals") {
+      if (state.layers.ovals || state.layers.ovalLabels) {
+        state.layers.ovals = false;
+        state.layers.ovalLabels = false;
+        hiddenLayers += 1;
+      }
+    } else if (NODE_TO_LAYER[id]) {
+      const lKey = NODE_TO_LAYER[id];
+      if (state.layers[lKey] !== false) {
+        state.layers[lKey] = false;
+        hiddenLayers += 1;
+      }
+    }
+  });
+
+  if (shapeIds.size > 0) {
+    const before = (state.shapes || []).length;
+    state.shapes = (state.shapes || []).filter((s) => !shapeIds.has(s.id));
+    removedCustom += before - state.shapes.length;
+  }
+  if (noteIds.size > 0) {
+    const before = (state.annotations || []).length;
+    state.annotations = (state.annotations || []).filter((n) => !noteIds.has(n.id));
+    removedCustom += before - state.annotations.length;
+  }
+
+  clearSelection();
+  if (hiddenLayers > 0) syncStepButtons(0);
+  renderShapesPane();
+  renderNotesPane();
+  renderLayersPane();
+  renderCanvas();
+  pushHistory();
+  if (hiddenLayers > 0 && removedCustom > 0) {
+    showToast(`Đã xóa ${removedCustom} hình/nhãn và ẩn ${hiddenLayers} khối sơ đồ (Ctrl/⌘+Z hoàn tác)`);
+  } else if (hiddenLayers > 0) {
+    showToast(`Đã ẩn ${hiddenLayers} thành phần sơ đồ (Ctrl/⌘+Z hoặc tab Hiển thị để bật lại)`);
+  } else {
+    showToast(`Đã xóa ${removedCustom} thành phần đã chọn (Ctrl/⌘+Z để hoàn tác)`);
+  }
+}
+
 function renderCanvas() {
   canvasFrame.classList.toggle("bg-transparent", Boolean(state.style.transparentBg));
   svgEl.classList.toggle("mode-draw", activeTool !== "select");
-  renderDiagram(svgEl, state, selectedId, previewShape);
+  renderDiagram(svgEl, state, selectedIds, previewShape, marqueeBox);
   scheduleSave();
 }
 
@@ -474,32 +589,33 @@ function setActiveTab(tab) {
   Object.entries(panes).forEach(([k, el]) => el.classList.toggle("active", k === tab));
 }
 
-function setSelected(nodeId, jumpToEditor = false) {
-  selectedId = nodeId;
+function setSelected(nodeId, jumpToEditor = false, opts = {}) {
   if (!nodeId) {
-    statusSelected.textContent = "Nhấn vào bất kỳ khung nào để chỉnh · Kéo để di chuyển";
-  } else if (nodeId.startsWith("shape:")) {
-    const sh = getSelectedShape();
-    statusSelected.textContent = `Đang chọn: ${SHAPE_META[sh?.kind]?.label || "Hình vẽ"} (kéo góc/đầu để chỉnh · Delete xóa)`;
-  } else if (nodeId.startsWith("note:")) {
-    statusSelected.textContent = "Đang chọn: Nhãn ghi chú (kéo để di chuyển)";
+    clearSelection();
+  } else if (opts.toggle) {
+    if (selectedIds.has(nodeId)) selectedIds.delete(nodeId);
+    else selectedIds.add(nodeId);
+    syncSelectionUi();
+  } else if (opts.add) {
+    selectedIds.add(nodeId);
+    syncSelectionUi();
   } else {
-    statusSelected.textContent = `Đang chọn: ${NODE_DISPLAY_NAMES[nodeId] || nodeId}`;
+    selectSingle(nodeId);
   }
   renderCanvas();
 
-  if (jumpToEditor && nodeId) {
-    if (nodeId.startsWith("shape:")) {
+  if (jumpToEditor && selectedIds.size === 1 && selectedId) {
+    if (selectedId.startsWith("shape:")) {
       setActiveTab("shapes");
       renderShapesPane();
-    } else if (nodeId.startsWith("note:")) {
+    } else if (selectedId.startsWith("note:")) {
       setActiveTab("notes");
       renderNotesPane();
     } else {
       setActiveTab("content");
       const cards = panes.content.querySelectorAll(".section-card");
-      cards.forEach((c) => c.classList.toggle("highlight", c.dataset.card === nodeId));
-      const target = panes.content.querySelector(`.section-card[data-card="${nodeId}"]`);
+      cards.forEach((c) => c.classList.toggle("highlight", c.dataset.card === selectedId));
+      const target = panes.content.querySelector(`.section-card[data-card="${selectedId}"]`);
       if (target) target.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }
@@ -536,9 +652,8 @@ function renderContentPane() {
         inputHistoryTimer = setTimeout(pushHistory, 350);
       });
       el.addEventListener("focus", () => {
-        selectedId = group.id;
-        statusSelected.textContent = `Đang chọn: ${NODE_DISPLAY_NAMES[group.id] || group.id}`;
-        renderDiagram(svgEl, state, selectedId);
+        selectSingle(group.id);
+        renderDiagram(svgEl, state, selectedIds);
       });
       wrap.appendChild(el);
       card.appendChild(wrap);
@@ -818,7 +933,7 @@ function renderNotesPane() {
       color: "duocS",
     });
     state.layers.annotations = true;
-    selectedId = `note:${id}`;
+    selectSingle(`note:${id}`);
     renderNotesPane();
     renderLayersPane();
     renderCanvas();
@@ -849,7 +964,8 @@ function renderNotesPane() {
     del.textContent = "Xóa";
     del.addEventListener("click", () => {
       state.annotations = state.annotations.filter((n) => n.id !== note.id);
-      if (selectedId === `note:${note.id}`) selectedId = null;
+      selectedIds.delete(`note:${note.id}`);
+      syncSelectionUi();
       renderNotesPane();
       renderCanvas();
       pushHistory();
@@ -938,7 +1054,7 @@ function addQuickShape(kind) {
       : createShapeObject(kind, cx - 85, cy - 48, cx + 85, cy + 48);
   state.shapes.push(s);
   state.layers.shapes = true;
-  selectedId = `shape:${s.id}`;
+  selectSingle(`shape:${s.id}`);
   renderShapesPane();
   renderLayersPane();
   renderCanvas();
@@ -959,7 +1075,7 @@ function duplicateShape(shape) {
     clone.x += 24; clone.y += 24;
   }
   state.shapes.push(clone);
-  selectedId = `shape:${clone.id}`;
+  selectSingle(`shape:${clone.id}`);
   renderShapesPane();
   renderCanvas();
   pushHistory();
@@ -967,14 +1083,7 @@ function duplicateShape(shape) {
 }
 
 function deleteSelectedShape() {
-  const s = getSelectedShape();
-  if (!s) return;
-  state.shapes = state.shapes.filter((item) => item.id !== s.id);
-  selectedId = null;
-  renderShapesPane();
-  renderCanvas();
-  pushHistory();
-  showToast("Đã xóa hình vẽ");
+  deleteAllSelected();
 }
 
 function renderShapesPane() {
@@ -1298,26 +1407,60 @@ function renderShapesPane() {
     panes.shapes.appendChild(card);
   }
 
-  // 3. List of existing shapes
+  // 3. List of existing shapes (with multi-select checkboxes)
   const listCard = document.createElement("div");
   listCard.className = "section-card";
   const lHead = document.createElement("h3");
   lHead.className = "section-title";
+  const selectedShapeCount = shapes.filter((s) => selectedIds.has(`shape:${s.id}`)).length;
   lHead.innerHTML = `<span>Các hình đã thêm (${shapes.length})</span>`;
   if (shapes.length > 0) {
+    const hBtns = document.createElement("div");
+    hBtns.style.display = "flex";
+    hBtns.style.gap = "4px";
+    const selAllBtn = document.createElement("button");
+    selAllBtn.type = "button";
+    selAllBtn.className = "tiny-icon-btn";
+    const allChecked = selectedShapeCount === shapes.length;
+    selAllBtn.textContent = allChecked ? "Bỏ chọn" : "Chọn hết";
+    selAllBtn.addEventListener("click", () => {
+      if (allChecked) {
+        shapes.forEach((s) => selectedIds.delete(`shape:${s.id}`));
+      } else {
+        shapes.forEach((s) => selectedIds.add(`shape:${s.id}`));
+      }
+      syncSelectionUi();
+      renderShapesPane();
+      renderCanvas();
+    });
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "danger-btn";
-    clearBtn.textContent = "Xóa hết";
+    clearBtn.textContent = selectedShapeCount > 0 ? `Xóa chọn (${selectedShapeCount})` : "Xóa hết";
     clearBtn.addEventListener("click", () => {
-      state.shapes = [];
-      if (selectedId?.startsWith("shape:")) selectedId = null;
-      renderShapesPane();
-      renderCanvas();
-      pushHistory();
-      showToast("Đã xóa toàn bộ hình vẽ tùy chỉnh");
+      if (selectedShapeCount > 0) {
+        const dropIds = new Set(shapes.filter((s) => selectedIds.has(`shape:${s.id}`)).map((s) => s.id));
+        state.shapes = state.shapes.filter((s) => !dropIds.has(s.id));
+        dropIds.forEach((id) => selectedIds.delete(`shape:${id}`));
+        syncSelectionUi();
+        renderShapesPane();
+        renderCanvas();
+        pushHistory();
+        showToast(`Đã xóa ${dropIds.size} hình đã chọn (Ctrl/⌘+Z hoàn tác)`);
+      } else {
+        const total = state.shapes.length;
+        state.shapes = [];
+        [...selectedIds].forEach((id) => { if (id.startsWith("shape:")) selectedIds.delete(id); });
+        syncSelectionUi();
+        renderShapesPane();
+        renderCanvas();
+        pushHistory();
+        showToast(`Đã xóa toàn bộ ${total} hình vẽ tùy chỉnh`);
+      }
     });
-    lHead.appendChild(clearBtn);
+    hBtns.appendChild(selAllBtn);
+    hBtns.appendChild(clearBtn);
+    lHead.appendChild(hBtns);
   }
   listCard.appendChild(lHead);
 
@@ -1330,24 +1473,41 @@ function renderShapesPane() {
   } else {
     [...shapes].reverse().forEach((s) => {
       const meta = SHAPE_META[s.kind] || SHAPE_META.rect;
+      const isChecked = selectedIds.has(`shape:${s.id}`);
       const item = document.createElement("div");
-      item.className = "shape-list-item" + (selectedId === `shape:${s.id}` ? " selected" : "");
-      item.addEventListener("click", () => {
-        selectedId = `shape:${s.id}`;
-        statusSelected.textContent = `Đang chọn: ${meta.label}`;
+      item.className = "shape-list-item" + (isChecked ? " selected" : "");
+      item.addEventListener("click", (e) => {
+        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+          setSelected(`shape:${s.id}`, false, { toggle: true });
+        } else {
+          selectSingle(`shape:${s.id}`);
+          renderCanvas();
+        }
         renderShapesPane();
-        renderCanvas();
       });
 
       const left = document.createElement("div");
       left.className = "shape-list-meta";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "shape-check";
+      chk.checked = isChecked;
+      chk.title = "Chọn để xóa hoặc chỉnh hàng loạt";
+      chk.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (chk.checked) selectedIds.add(`shape:${s.id}`);
+        else selectedIds.delete(`shape:${s.id}`);
+        syncSelectionUi();
+        renderShapesPane();
+        renderCanvas();
+      });
       const dot = document.createElement("span");
       dot.className = "shape-dot";
       dot.style.background = s.fill && s.fill !== "none" ? resolvePreviewHex(s.fill) : resolvePreviewHex(s.stroke);
       const title = document.createElement("span");
       title.className = "shape-list-title";
       title.textContent = `${meta.icon} ${s.label ? s.label.replaceAll("\n", " ") : meta.label}${s.zLayer === "back" ? " (sau)" : ""}${s.locked ? " 🔒" : ""}`;
-      left.appendChild(dot); left.appendChild(title);
+      left.appendChild(chk); left.appendChild(dot); left.appendChild(title);
 
       const acts = document.createElement("div");
       acts.className = "shape-list-actions";
@@ -1359,7 +1519,8 @@ function renderShapesPane() {
       del.addEventListener("click", (e) => {
         e.stopPropagation();
         state.shapes = state.shapes.filter((x) => x.id !== s.id);
-        if (selectedId === `shape:${s.id}`) selectedId = null;
+        selectedIds.delete(`shape:${s.id}`);
+        syncSelectionUi();
         renderShapesPane(); renderCanvas(); pushHistory();
       });
       acts.appendChild(del);
@@ -1391,28 +1552,28 @@ function applyStepReveal(step) {
   const keepGrid = L.snapGrid;
   if (step === 1) {
     Object.assign(L, {
-      header: true, horizontalBand: true, ovals: true, ovalLabels: true, coreArcs: true,
+      header: true, horizontalBand: true, ovals: true, ovalLabels: true, leftPole: true, rightPole: true, coreArcs: true,
       learnersOuter: false, expertsOuter: false,
       skillsInner: false, knowledgeInner: false, attitudeRight: false,
       competencyPanel: false, mergeConnectors: false, legendStrip: false, caption: true, annotations: false,
     });
   } else if (step === 2) {
     Object.assign(L, {
-      header: true, horizontalBand: true, ovals: true, ovalLabels: true, coreArcs: true,
+      header: true, horizontalBand: true, ovals: true, ovalLabels: true, leftPole: true, rightPole: true, coreArcs: true,
       learnersOuter: false, expertsOuter: true,
       skillsInner: false, knowledgeInner: false, attitudeRight: false,
       competencyPanel: false, mergeConnectors: false, legendStrip: false, caption: true, annotations: false,
     });
   } else if (step === 3) {
     Object.assign(L, {
-      header: true, horizontalBand: true, ovals: true, ovalLabels: true, coreArcs: true,
+      header: true, horizontalBand: true, ovals: true, ovalLabels: true, leftPole: true, rightPole: true, coreArcs: true,
       learnersOuter: true, expertsOuter: true,
       skillsInner: false, knowledgeInner: false, attitudeRight: false,
       competencyPanel: false, mergeConnectors: false, legendStrip: true, caption: true, annotations: false,
     });
   } else if (step === 4) {
     Object.assign(L, {
-      header: true, horizontalBand: true, ovals: true, ovalLabels: true, coreArcs: true,
+      header: true, horizontalBand: true, ovals: true, ovalLabels: true, leftPole: true, rightPole: true, coreArcs: true,
       learnersOuter: true, expertsOuter: true,
       skillsInner: true, knowledgeInner: true, attitudeRight: true,
       competencyPanel: false, mergeConnectors: false, legendStrip: true, caption: true, annotations: false,
@@ -1477,17 +1638,37 @@ svgEl.addEventListener("pointerdown", (e) => {
     }
   }
 
-  // C. Standard Selection / Dragging
+  // C. Standard Selection / Multi-Select / Marquee / Dragging
   const dragEl = e.target.closest("[data-drag]");
   const nodeEl = e.target.closest("[data-node]");
+  const multiMod = e.shiftKey || e.metaKey || e.ctrlKey;
+
   if (!nodeEl && !dragEl) {
-    setSelected(null, false);
-    if (activeTab === "shapes") renderShapesPane();
+    marqueeBox = { x: rawPt.x, y: rawPt.y, w: 0, h: 0 };
+    dragCtx = {
+      type: "marquee",
+      startSvg: rawPt,
+      startClient: { x: e.clientX, y: e.clientY },
+      additive: multiMod,
+      baseSelection: new Set(multiMod ? selectedIds : []),
+      moved: false,
+    };
+    svgEl.setPointerCapture(e.pointerId);
     return;
   }
 
   const nodeId = nodeEl ? nodeEl.dataset.node : dragEl.dataset.drag;
-  setSelected(nodeId, false);
+  if (multiMod) {
+    setSelected(nodeId, false, { toggle: true });
+    if (activeTab === "shapes") renderShapesPane();
+    return;
+  }
+  if (!selectedIds.has(nodeId)) {
+    setSelected(nodeId, false);
+  } else {
+    syncSelectionUi();
+    renderCanvas();
+  }
   if (nodeId.startsWith("shape:") && activeTab === "shapes") renderShapesPane();
 
   if (!dragEl) {
@@ -1496,6 +1677,24 @@ svgEl.addEventListener("pointerdown", (e) => {
   }
 
   const dragKey = dragEl.dataset.drag;
+  if (selectedIds.size > 1 && (dragKey.startsWith("shape:") || dragKey.startsWith("note:"))) {
+    const items = [];
+    selectedIds.forEach((id) => {
+      if (id.startsWith("shape:")) {
+        const s = (state.shapes || []).find((x) => x.id === id.slice(6));
+        if (s && !s.locked) items.push({ kind: "shape", ref: s, orig: structuredClone(s) });
+      } else if (id.startsWith("note:")) {
+        const n = (state.annotations || []).find((x) => x.id === id.slice(5));
+        if (n) items.push({ kind: "note", ref: n, origX: n.x, origY: n.y });
+      }
+    });
+    if (items.length > 0) {
+      dragCtx = { type: "multiMove", items, start: rawPt, moved: false };
+      svgEl.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
+
   if (dragKey.startsWith("shape:")) {
     const id = dragKey.slice(6);
     const shape = (state.shapes || []).find((s) => s.id === id);
@@ -1521,6 +1720,35 @@ svgEl.addEventListener("pointermove", (e) => {
   if (!dragCtx) return;
   const cur = clientToSvg(e.clientX, e.clientY);
   const snap = (v) => (state.layers.snapGrid ? Math.round(v / 10) * 10 : v);
+
+  if (dragCtx.type === "marquee") {
+    const dx = cur.x - dragCtx.startSvg.x;
+    const dy = cur.y - dragCtx.startSvg.y;
+    if (Math.hypot(dx, dy) > 5) dragCtx.moved = true;
+    marqueeBox = {
+      x: Math.min(dragCtx.startSvg.x, cur.x),
+      y: Math.min(dragCtx.startSvg.y, cur.y),
+      w: Math.abs(dx),
+      h: Math.abs(dy),
+    };
+    const mLeft = Math.min(dragCtx.startClient.x, e.clientX);
+    const mRight = Math.max(dragCtx.startClient.x, e.clientX);
+    const mTop = Math.min(dragCtx.startClient.y, e.clientY);
+    const mBottom = Math.max(dragCtx.startClient.y, e.clientY);
+    const nextSel = new Set(dragCtx.baseSelection);
+    if (dragCtx.moved) {
+      svgEl.querySelectorAll("[data-node]").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        const intersects = !(r.right < mLeft || r.left > mRight || r.bottom < mTop || r.top > mBottom);
+        if (intersects) nextSel.add(el.dataset.node);
+      });
+    }
+    selectedIds = nextSel;
+    syncSelectionUi();
+    renderDiagram(svgEl, state, selectedIds, null, marqueeBox);
+    return;
+  }
 
   if (dragCtx.type === "draw" && previewShape) {
     const cx = snap(Math.max(10, Math.min(1750, cur.x)));
@@ -1556,7 +1784,7 @@ svgEl.addEventListener("pointermove", (e) => {
       previewShape.w = Math.max(4, Math.abs(w));
       previewShape.h = Math.max(4, Math.abs(h));
     }
-    renderDiagram(svgEl, state, selectedId, previewShape);
+    renderDiagram(svgEl, state, selectedIds, previewShape);
     return;
   }
 
@@ -1578,13 +1806,36 @@ svgEl.addEventListener("pointermove", (e) => {
       if (dragCtx.handle.includes("s")) bot = Math.max(top + 16, hy);
       s.x = left; s.y = top; s.w = right - left; s.h = bot - top;
     }
-    renderDiagram(svgEl, state, selectedId);
+    renderDiagram(svgEl, state, selectedIds);
     return;
   }
 
   let deltaX = cur.x - dragCtx.start.x;
   let deltaY = cur.y - dragCtx.start.y;
   if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) dragCtx.moved = true;
+
+  if (dragCtx.type === "multiMove") {
+    const dx = state.layers.snapGrid ? Math.round(deltaX / 10) * 10 : deltaX;
+    const dy = state.layers.snapGrid ? Math.round(deltaY / 10) * 10 : deltaY;
+    dragCtx.items.forEach((item) => {
+      if (item.kind === "note") {
+        item.ref.x = Math.max(40, Math.min(1720, item.origX + dx));
+        item.ref.y = Math.max(40, Math.min(1020, item.origY + dy));
+      } else {
+        const s = item.ref;
+        const o = item.orig;
+        if (SHAPE_META[s.kind]?.isLine) {
+          s.x1 = o.x1 + dx; s.y1 = o.y1 + dy; s.x2 = o.x2 + dx; s.y2 = o.y2 + dy;
+        } else if (s.kind === "pen") {
+          s.points = o.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+        } else {
+          s.x = o.x + dx; s.y = o.y + dy;
+        }
+      }
+    });
+    renderDiagram(svgEl, state, selectedIds);
+    return;
+  }
 
   if (dragCtx.type === "shapeMove") {
     const s = dragCtx.shape;
@@ -1598,7 +1849,7 @@ svgEl.addEventListener("pointermove", (e) => {
     } else {
       s.x = o.x + dx; s.y = o.y + dy;
     }
-    renderDiagram(svgEl, state, selectedId);
+    renderDiagram(svgEl, state, selectedIds);
     return;
   }
 
@@ -1623,7 +1874,7 @@ svgEl.addEventListener("pointermove", (e) => {
       dy: Math.max(-180, Math.min(180, dy)),
     };
   }
-  renderDiagram(svgEl, state, selectedId);
+  renderDiagram(svgEl, state, selectedIds);
 });
 
 svgEl.addEventListener("pointerup", (e) => {
@@ -1634,6 +1885,27 @@ svgEl.addEventListener("pointerup", (e) => {
     svgEl.releasePointerCapture(e.pointerId);
   } catch {
     // ignore
+  }
+
+  if (ctx.type === "marquee") {
+    marqueeBox = null;
+    if (!ctx.moved && !ctx.additive) {
+      clearSelection();
+    } else {
+      syncSelectionUi();
+    }
+    if (activeTab === "shapes") renderShapesPane();
+    renderCanvas();
+    return;
+  }
+
+  if (ctx.type === "multiMove") {
+    if (ctx.moved) {
+      scheduleSave();
+      pushHistory();
+      if (activeTab === "shapes") renderShapesPane();
+    }
+    return;
   }
 
   if (ctx.type === "draw" && previewShape) {
@@ -1655,7 +1927,7 @@ svgEl.addEventListener("pointerup", (e) => {
     }
     state.shapes.push(newShape);
     state.layers.shapes = true;
-    selectedId = `shape:${newShape.id}`;
+    selectSingle(`shape:${newShape.id}`);
     if (newShape.kind !== "pen") setTool("select");
     setActiveTab("shapes");
     renderShapesPane();
@@ -1690,7 +1962,7 @@ presetSelect.value = PRESETS[state.presetKey] ? state.presetKey : "canonical_vi"
 presetSelect.addEventListener("change", (e) => {
   const key = e.target.value;
   state = createInitialState(key);
-  selectedId = null;
+  clearSelection();
   syncStepButtons(5);
   renderAllPanes();
   renderCanvas();
@@ -1700,7 +1972,7 @@ presetSelect.addEventListener("change", (e) => {
 
 btnReset.addEventListener("click", () => {
   state = createInitialState(presetSelect.value);
-  selectedId = null;
+  clearSelection();
   syncStepButtons(5);
   renderAllPanes();
   renderCanvas();
@@ -1708,10 +1980,13 @@ btnReset.addEventListener("click", () => {
   showToast("Đã khôi phục preset về mặc định gốc");
 });
 
+btnDeleteSelected.addEventListener("click", deleteAllSelected);
+
 btnUndo.addEventListener("click", () => {
   if (historyIdx <= 0) return;
   historyIdx -= 1;
   state = structuredClone(history[historyIdx]);
+  clearSelection();
   presetSelect.value = PRESETS[state.presetKey] ? state.presetKey : "canonical_vi";
   renderAllPanes();
   renderCanvas();
@@ -1722,6 +1997,7 @@ btnRedo.addEventListener("click", () => {
   if (historyIdx >= history.length - 1) return;
   historyIdx += 1;
   state = structuredClone(history[historyIdx]);
+  clearSelection();
   presetSelect.value = PRESETS[state.presetKey] ? state.presetKey : "canonical_vi";
   renderAllPanes();
   renderCanvas();
@@ -1823,7 +2099,7 @@ fileImportJson.addEventListener("change", async (e) => {
     const parsed = await importJson(file);
     state = mergeWithDefaults(parsed);
     presetSelect.value = PRESETS[state.presetKey] ? state.presetKey : "canonical_vi";
-    selectedId = null;
+    clearSelection();
     renderAllPanes();
     renderCanvas();
     pushHistory();
@@ -1854,18 +2130,26 @@ document.addEventListener("keydown", (e) => {
     setTool("select");
     return;
   }
+  if (!typing && mod && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    selectedIds.clear();
+    const hasCustom = (state.shapes || []).length > 0 || (state.annotations || []).length > 0;
+    if (hasCustom) {
+      if (state.layers.shapes !== false) (state.shapes || []).forEach((s) => selectedIds.add(`shape:${s.id}`));
+      if (state.layers.annotations !== false) (state.annotations || []).forEach((n) => selectedIds.add(`note:${n.id}`));
+    } else {
+      svgEl.querySelectorAll("[data-node]").forEach((el) => selectedIds.add(el.dataset.node));
+    }
+    syncSelectionUi();
+    renderShapesPane();
+    renderCanvas();
+    if (selectedIds.size > 0) showToast(`Đã chọn ${selectedIds.size} thành phần (nhấn Delete để xóa)`);
+    return;
+  }
   if (!typing && (e.key === "Delete" || e.key === "Backspace")) {
-    if (selectedId?.startsWith("shape:")) {
+    if (selectedIds.size > 0) {
       e.preventDefault();
-      deleteSelectedShape();
-    } else if (selectedId?.startsWith("note:")) {
-      e.preventDefault();
-      const nid = selectedId.slice(5);
-      state.annotations = state.annotations.filter((n) => n.id !== nid);
-      selectedId = null;
-      renderNotesPane();
-      renderCanvas();
-      pushHistory();
+      deleteAllSelected();
     }
     return;
   }

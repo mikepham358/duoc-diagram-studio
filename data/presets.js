@@ -103,6 +103,8 @@ export const DEFAULT_LAYERS = {
   horizontalBand: true,
   ovals: true,
   ovalLabels: true,
+  leftPole: true,
+  rightPole: true,
   coreArcs: true,
   learnersOuter: true,
   expertsOuter: true,
