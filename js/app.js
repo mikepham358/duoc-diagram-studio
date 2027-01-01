@@ -1,7 +1,7 @@
 // ĐƯỢC Paradigm Studio (v1.4) — Main Interactive Controller
-import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.7";
-import { renderDiagram, buildExportSvg, getShapeBounds, getCanvasSize } from "./renderer.js?v=1.7";
-import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.7";
+import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.8";
+import { renderDiagram, buildExportSvg, getShapeBounds, getCanvasSize } from "./renderer.js?v=1.8";
+import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.8";
 
 const STORAGE_KEY = "duoc_diagram_studio_v1_4";
 const MAX_HISTORY = 50;
@@ -379,6 +379,31 @@ const NOTE_COLOR_OPTIONS = [
 
 const NODE_DISPLAY_NAMES = {
   header: "Tiêu đề",
+  headerRule: "Đường kẻ dưới tiêu đề",
+  horizontalBand: "Ô dải ngang nét đứt",
+  verticalBand: "Ô dải dọc nét đứt",
+  centerPatch: "Ô vuông trắng trung tâm",
+  ovalLeft: "Hình Oval trái",
+  ovalRight: "Hình Oval phải",
+  arrDispLeft: "Mũi tên Disposition → được + V",
+  arrLeftCore: "Mũi tên Trái → Lõi",
+  arrCoreRight: "Mũi tên Lõi → Phải",
+  arrCoreLearners: "Mũi tên 2 chiều Lõi ↔ Learners",
+  arrCoreExperts: "Mũi tên 2 chiều Lõi ↔ Experts",
+  arrLearnersSkills: "Mũi tên Learners ↑ Kỹ năng",
+  arrExpertsKnowledge: "Mũi tên Experts ↓ Kiến thức",
+  arrCoreS: "Mũi tên Lõi ↑ S (Vững kỹ năng)",
+  arrCoreK: "Mũi tên Lõi ↓ K (Đạt kiến thức)",
+  arrRightA: "Mũi tên Phải → A (Thái độ sống)",
+  arrAPanel: "Mũi tên A → Bảng Năng lực",
+  caliperLearners: "Đường kẹp Người học (3)–(4)",
+  caliperExperts: "Đường kẹp Chuyên gia (1)–(2)",
+  mergeS: "Đường gộp Kỹ năng (S)",
+  mergeK: "Đường gộp Kiến thức (K)",
+  elbow1: "Đường gấp khúc (1) Predict",
+  elbow2: "Đường gấp khúc (2) Design",
+  elbow3: "Đường gấp khúc (3) Inherit",
+  elbow4: "Đường gấp khúc (4) Enact",
   core: "Lõi ĐƯỢC CHƯA?",
   disposition: "Disposition / Thái độ sống",
   leftPole: "Cực ĐƯỢC + Động từ",
@@ -402,6 +427,27 @@ const NODE_DISPLAY_NAMES = {
   legend: "Chú giải",
   footer: "Chú thích hình",
 };
+
+const AREA_EL_IDS = new Set([
+  "horizontalBand", "verticalBand", "centerPatch", "ovalLeft", "ovalRight",
+  "learnersOuter", "expertsOuter",
+]);
+
+const STYLEABLE_ONLY_IDS = new Set([
+  "headerRule", "horizontalBand", "verticalBand", "centerPatch", "ovalLeft", "ovalRight",
+  "arrDispLeft", "arrLeftCore", "arrCoreRight", "arrCoreLearners", "arrCoreExperts",
+  "arrLearnersSkills", "arrExpertsKnowledge", "arrCoreS", "arrCoreK", "arrRightA", "arrAPanel",
+  "caliperLearners", "caliperExperts", "mergeS", "mergeK",
+  "elbow1", "elbow2", "elbow3", "elbow4",
+]);
+
+const EL_STYLE_ONLY_DELETE = new Set([
+  "headerRule", "centerPatch", "ovalLeft", "ovalRight",
+  "arrDispLeft", "arrLeftCore", "arrCoreRight", "arrCoreLearners", "arrCoreExperts",
+  "arrLearnersSkills", "arrExpertsKnowledge", "arrCoreS", "arrCoreK", "arrRightA", "arrAPanel",
+  "caliperLearners", "caliperExperts", "mergeS", "mergeK",
+  "elbow1", "elbow2", "elbow3", "elbow4",
+]);
 
 // State
 let state = loadState();
@@ -479,6 +525,7 @@ function mergeWithDefaults(parsed) {
     text: { ...base.text, ...(parsed.text || {}) },
     annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
     shapes: Array.isArray(parsed.shapes) ? parsed.shapes : [],
+    elStyles: parsed.elStyles && typeof parsed.elStyles === "object" ? structuredClone(parsed.elStyles) : {},
   };
 }
 
@@ -571,6 +618,13 @@ function deleteAllSelected() {
       if (state.layers.ovals || state.layers.ovalLabels) {
         state.layers.ovals = false;
         state.layers.ovalLabels = false;
+        hiddenLayers += 1;
+      }
+    } else if (EL_STYLE_ONLY_DELETE.has(id)) {
+      state.elStyles = state.elStyles || {};
+      const cur = state.elStyles[id] || {};
+      if (!cur.hidden) {
+        state.elStyles[id] = { ...cur, hidden: true };
         hiddenLayers += 1;
       }
     } else if (NODE_TO_LAYER[id]) {
@@ -759,7 +813,7 @@ function setSelected(nodeId, jumpToEditor = false, opts = {}) {
   renderCanvas();
 
   if (jumpToEditor && selectedIds.size === 1 && selectedId) {
-    if (selectedId.startsWith("shape:")) {
+    if (selectedId.startsWith("shape:") || STYLEABLE_ONLY_IDS.has(selectedId)) {
       setActiveTab("shapes");
       renderShapesPane();
     } else if (selectedId.startsWith("note:")) {
@@ -1068,6 +1122,28 @@ function renderLayersPane() {
   });
 
   panes.layers.appendChild(listCard);
+
+  const hiddenEntries = Object.entries(state.elStyles || {}).filter(([, v]) => v && v.hidden);
+  if (hiddenEntries.length > 0) {
+    const restoreCard = document.createElement("div");
+    restoreCard.className = "section-card";
+    restoreCard.innerHTML = `<h3 class="section-title">Nét viền / Mũi tên đã xóa (${hiddenEntries.length})</h3>`;
+    const rBtn = document.createElement("button");
+    rBtn.type = "button";
+    rBtn.className = "small-btn";
+    rBtn.textContent = `↺ Khôi phục tất cả ${hiddenEntries.length} nét/khung đã ẩn`;
+    rBtn.addEventListener("click", () => {
+      Object.keys(state.elStyles || {}).forEach((k) => {
+        if (state.elStyles[k]?.hidden) delete state.elStyles[k].hidden;
+      });
+      renderLayersPane();
+      renderCanvas();
+      pushHistory();
+      showToast("Đã khôi phục toàn bộ đường viền & mũi tên");
+    });
+    restoreCard.appendChild(rBtn);
+    panes.layers.appendChild(restoreCard);
+  }
 }
 
 function renderNotesPane() {
@@ -1263,6 +1339,150 @@ function renderShapesPane() {
   });
   addCard.appendChild(grid);
   panes.shapes.appendChild(addCard);
+
+  // 1b. Selected Canonical Border / Band / Oval / Arrow / Elbow editor
+  if (selectedIds.size === 1 && selectedId && STYLEABLE_ONLY_IDS.has(selectedId)) {
+    const elId = selectedId;
+    const isArea = AREA_EL_IDS.has(elId);
+    state.elStyles = state.elStyles || {};
+    const ov = state.elStyles[elId] || (state.elStyles[elId] = {});
+    const card = document.createElement("div");
+    card.className = "section-card highlight";
+    card.innerHTML = `<h3 class="section-title"><span>✎ Chỉnh: ${NODE_DISPLAY_NAMES[elId] || elId}</span></h3>`;
+
+    const actRow = document.createElement("div");
+    actRow.className = "btn-row";
+    actRow.style.marginBottom = "9px";
+    const rstBtn = document.createElement("button");
+    rstBtn.type = "button"; rstBtn.className = "mini-btn";
+    rstBtn.textContent = "↺ Mặc định gốc";
+    rstBtn.addEventListener("click", () => {
+      delete state.elStyles[elId];
+      if (state.offsets[elId]) state.offsets[elId] = { dx: 0, dy: 0 };
+      renderShapesPane(); renderCanvas(); pushHistory();
+      showToast("Đã khôi phục kiểu mặc định");
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button"; delBtn.className = "danger-btn";
+    delBtn.textContent = "🗑 Xóa / Ẩn";
+    delBtn.addEventListener("click", deleteAllSelected);
+    actRow.appendChild(rstBtn); actRow.appendChild(delBtn);
+    card.appendChild(actRow);
+
+    // Stroke color
+    const stField = document.createElement("div");
+    stField.className = "field";
+    stField.innerHTML = `<label><span>Màu viền / nét vẽ</span><strong>${ov.stroke === "none" ? "Không viền" : (ov.stroke ? resolvePreviewHex(ov.stroke).toUpperCase() : "Mặc định")}</strong></label>`;
+    stField.appendChild(renderSwatchPicker(ov.stroke || "duocPrimary", (val, commit = true) => {
+      ov.stroke = val;
+      renderCanvas();
+      if (commit) { renderShapesPane(); pushHistory(); }
+    }));
+    card.appendChild(stField);
+
+    // Stroke width
+    const swField = document.createElement("div");
+    swField.className = "field";
+    const swVal = document.createElement("strong");
+    swVal.textContent = `${Number(ov.strokeWidth ?? 2).toFixed(1)} px`;
+    const swLbl = document.createElement("label");
+    swLbl.innerHTML = `<span>Độ dày nét</span>`; swLbl.appendChild(swVal);
+    const swInp = document.createElement("input");
+    swInp.type = "range"; swInp.min = "0.5"; swInp.max = "12"; swInp.step = "0.5"; swInp.value = String(ov.strokeWidth ?? 2);
+    swInp.addEventListener("input", (e) => {
+      ov.strokeWidth = Number(e.target.value);
+      swVal.textContent = `${ov.strokeWidth.toFixed(1)} px`;
+      renderCanvas();
+    });
+    swInp.addEventListener("change", pushHistory);
+    swField.appendChild(swLbl); swField.appendChild(swInp);
+    card.appendChild(swField);
+
+    // Dash style
+    const dashField = document.createElement("div");
+    dashField.className = "field";
+    dashField.innerHTML = `<label>Kiểu nét</label>`;
+    const dashSel = document.createElement("select");
+    [["raw", "Mặc định sơ đồ"], ["solid", "Nét liền (Solid)"], ["dashed", "Nét đứt (Dashed)"], ["dotted", "Nét chấm (Dotted)"], ["dashdot", "Chấm – gạch (Dash-dot)"]].forEach(([v, t]) => {
+      dashSel.add(new Option(t, v, false, (ov.dash || "raw") === v));
+    });
+    dashSel.addEventListener("change", (e) => {
+      if (e.target.value === "raw") delete ov.dash;
+      else ov.dash = e.target.value;
+      renderCanvas(); pushHistory();
+    });
+    dashField.appendChild(dashSel);
+    card.appendChild(dashField);
+
+    // Area Fill & Radius
+    if (isArea) {
+      const flField = document.createElement("div");
+      flField.className = "field";
+      flField.innerHTML = `<label><span>Màu nền ô / hình</span><strong>${ov.fill === "none" ? "Trong suốt" : (ov.fill ? resolvePreviewHex(ov.fill).toUpperCase() : "Mặc định")}</strong></label>`;
+      flField.appendChild(renderSwatchPicker(ov.fill || "bandBg", (val, commit = true) => {
+        ov.fill = val;
+        renderCanvas();
+        if (commit) { renderShapesPane(); pushHistory(); }
+      }));
+      card.appendChild(flField);
+
+      const fopField = document.createElement("div");
+      fopField.className = "field";
+      const fopVal = document.createElement("strong");
+      fopVal.textContent = `${Math.round((ov.fillOpacity ?? 1) * 100)}%`;
+      const fopLbl = document.createElement("label");
+      fopLbl.innerHTML = `<span>Độ đậm nền</span>`; fopLbl.appendChild(fopVal);
+      const fopInp = document.createElement("input");
+      fopInp.type = "range"; fopInp.min = "0"; fopInp.max = "1"; fopInp.step = "0.05"; fopInp.value = String(ov.fillOpacity ?? 1);
+      fopInp.addEventListener("input", (e) => {
+        ov.fillOpacity = Number(e.target.value);
+        fopVal.textContent = `${Math.round(ov.fillOpacity * 100)}%`;
+        renderCanvas();
+      });
+      fopInp.addEventListener("change", pushHistory);
+      fopField.appendChild(fopLbl); fopField.appendChild(fopInp);
+      card.appendChild(fopField);
+
+      if (elId !== "ovalLeft" && elId !== "ovalRight") {
+        const radField = document.createElement("div");
+        radField.className = "field";
+        const radVal = document.createElement("strong");
+        radVal.textContent = `${ov.radius ?? 0} px`;
+        const radLbl = document.createElement("label");
+        radLbl.innerHTML = `<span>Bo góc ô chữ nhật</span>`; radLbl.appendChild(radVal);
+        const radInp = document.createElement("input");
+        radInp.type = "range"; radInp.min = "0"; radInp.max = "40"; radInp.step = "1"; radInp.value = String(ov.radius ?? 0);
+        radInp.addEventListener("input", (e) => {
+          ov.radius = Number(e.target.value);
+          radVal.textContent = `${ov.radius} px`;
+          renderCanvas();
+        });
+        radInp.addEventListener("change", pushHistory);
+        radField.appendChild(radLbl); radField.appendChild(radInp);
+        card.appendChild(radField);
+      }
+    }
+
+    // Opacity
+    const opField = document.createElement("div");
+    opField.className = "field";
+    const opVal = document.createElement("strong");
+    opVal.textContent = `${Math.round((ov.opacity ?? 1) * 100)}%`;
+    const opLbl = document.createElement("label");
+    opLbl.innerHTML = `<span>Độ rõ tổng thể</span>`; opLbl.appendChild(opVal);
+    const opInp = document.createElement("input");
+    opInp.type = "range"; opInp.min = "0.1"; opInp.max = "1"; opInp.step = "0.05"; opInp.value = String(ov.opacity ?? 1);
+    opInp.addEventListener("input", (e) => {
+      ov.opacity = Number(e.target.value);
+      opVal.textContent = `${Math.round(ov.opacity * 100)}%`;
+      renderCanvas();
+    });
+    opInp.addEventListener("change", pushHistory);
+    opField.appendChild(opLbl); opField.appendChild(opInp);
+    card.appendChild(opField);
+
+    panes.shapes.appendChild(card);
+  }
 
   // 2. Selected shape editor
   const sel = getSelectedShape();

@@ -161,6 +161,11 @@ export const DEFAULT_STYLE = {
 };
 
 const ZERO_OFFSETS = {
+  horizontalBand: { dx: 0, dy: 0 },
+  verticalBand: { dx: 0, dy: 0 },
+  centerPatch: { dx: 0, dy: 0 },
+  ovalLeft: { dx: 0, dy: 0 },
+  ovalRight: { dx: 0, dy: 0 },
   leftPole: { dx: 0, dy: 0 },
   rightPole: { dx: 0, dy: 0 },
   core: { dx: 0, dy: 0 },
@@ -607,5 +612,6 @@ export function createInitialState(presetKey = "canonical_vi") {
     text: { ...preset.text },
     annotations: structuredClone(preset.annotations || []),
     shapes: structuredClone(preset.shapes || []),
+    elStyles: {},
   };
 }

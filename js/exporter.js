@@ -1,5 +1,5 @@
 // Pure client-side export utilities (SVG, 300-DPI PNG, JSON, Clipboard, PDF Print)
-import { buildExportSvg, getCanvasSize } from "./renderer.js?v=1.7";
+import { buildExportSvg, getCanvasSize } from "./renderer.js?v=1.8";
 
 function sanitizeSlug(name) {
   return (name || "duoc_paradigm_v1_4")

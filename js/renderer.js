@@ -140,6 +140,66 @@ function normalizeSelectedSet(selectedIds) {
   return new Set([selectedIds]);
 }
 
+function elCfg(state, colors, id, defaults = {}) {
+  const ov = (state.elStyles && state.elStyles[id]) || {};
+  const strokeRaw = ov.stroke !== undefined ? ov.stroke : defaults.stroke;
+  const fillRaw = ov.fill !== undefined ? ov.fill : defaults.fill;
+  return {
+    hidden: Boolean(ov.hidden),
+    stroke: resolveColor(colors, strokeRaw),
+    strokeRaw,
+    fill: resolveColor(colors, fillRaw),
+    fillRaw,
+    fillOpacity: ov.fillOpacity !== undefined ? Number(ov.fillOpacity) : (defaults.fillOpacity ?? 1),
+    strokeWidth: ov.strokeWidth !== undefined ? Number(ov.strokeWidth) : defaults.strokeWidth,
+    dash: ov.dash !== undefined ? ov.dash : defaults.dash,
+    opacity: ov.opacity !== undefined ? Number(ov.opacity) : (defaults.opacity ?? 1),
+    radius: ov.radius !== undefined ? Number(ov.radius) : defaults.radius,
+  };
+}
+
+function resolveDashAttr(dashVal, swPx, defaultRaw = "") {
+  if (dashVal === "solid") return "";
+  if (dashVal === "dashed" || dashVal === "dotted" || dashVal === "dashdot") {
+    return shapeDashArray(dashVal, swPx);
+  }
+  return defaultRaw;
+}
+
+function customElMarkerDefs(state, colors, scale = 1) {
+  const styles = state.elStyles || {};
+  const out = [];
+  Object.entries(styles).forEach(([id, ov]) => {
+    if (!ov || !ov.stroke || ov.stroke === "none") return;
+    const col = resolveColor(colors, ov.stroke);
+    const sz = Math.max(8, (Number(ov.strokeWidth) || 2.2) * 4.1) * scale;
+    out.push(`<marker id="em-${esc(id)}-e" viewBox="0 0 12 10" refX="10.2" refY="5" markerWidth="${fmt(sz)}" markerHeight="${fmt(sz * 0.9)}" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0.8 L11,5 L0,9.2 Z" fill="${col}"/></marker>`);
+    out.push(`<marker id="em-${esc(id)}-s" viewBox="0 0 12 10" refX="1.8" refY="5" markerWidth="${fmt(sz)}" markerHeight="${fmt(sz * 0.9)}" orient="auto" markerUnits="userSpaceOnUse"><path d="M11,0.8 L0.8,5 L11,9.2 Z" fill="${col}"/></marker>`);
+  });
+  return out.join("\n");
+}
+
+function lineMarkerId(state, id, side, fallbackUrl) {
+  const ov = state.elStyles && state.elStyles[id];
+  if (ov && ov.stroke === "none") return "";
+  if (ov && ov.stroke) return `url(#em-${esc(id)}-${side})`;
+  return fallbackUrl;
+}
+
+function selectablePathEl({ id, d, cfg, defaultDashRaw = "", selectedSet, isExport, markerStart = "", markerEnd = "", extra = "" }) {
+  if (cfg.hidden) return "";
+  const sw = cfg.strokeWidth;
+  const da = resolveDashAttr(cfg.dash, sw, defaultDashRaw);
+  const dashAttr = da ? ` stroke-dasharray="${da}"` : "";
+  const opAttr = cfg.opacity < 1 ? ` opacity="${fmt(cfg.opacity)}"` : "";
+  const msAttr = markerStart ? ` marker-start="${markerStart}"` : "";
+  const meAttr = markerEnd ? ` marker-end="${markerEnd}"` : "";
+  const sel = !isExport && hasSel(selectedSet, id);
+  const selStroke = sel ? `<path d="${d}" fill="none" stroke="#12A8AE" stroke-width="${fmt(sw + 7)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.34" pointer-events="none"/>` : "";
+  const hitStroke = isExport ? "" : `<path d="${d}" fill="none" stroke="transparent" stroke-width="${fmt(Math.max(14, sw + 10))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return `<g data-node="${esc(id)}" class="clickable"${opAttr}${extra}>${selStroke}${hitStroke}<path d="${d}" fill="none" stroke="${cfg.stroke}" stroke-width="${fmt(sw)}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${msAttr}${meAttr}/></g>`;
+}
+
 function renderCustomShape(s, colors, sans, selectedSet, isExport, isPreview = false) {
   const strokeCol = resolveColor(colors, s.stroke || "duocPrimary");
   const fillCol = resolveColor(colors, s.fill ?? "none");
@@ -363,6 +423,7 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
     ${markerDef("arr-expert", c.expert, mScale * 0.92)}
     ${markerDef("arr-obsidian", c.obsidian, mScale * 1.05)}
     ${shapeMarkerDefs(allShapesForDefs, c)}
+    ${customElMarkerDefs(state, c, 1)}
   </defs>`;
 
   const parts = [defs];
@@ -388,20 +449,30 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
   if (L.header) {
     const badgeW = Math.max(122, String(t.badge || "").length * fs(7.5) * 0.62 + 20);
     const sel = !isExport && hasSel(selectedSet, "header") ? selectionRing(40, 22, 1680, 96, 6, c.duocPrimary) : "";
+    const hrCfg = elCfg(state, c, "headerRule", { stroke: "duocPrimary", strokeWidth: lw(2.3), dash: "solid" });
     parts.push(`<g data-node="header" class="clickable">
       ${sel}
       ${multilineText({ x: 45, y: 46, text: t.title, fontSize: fs(15), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
       <rect x="${fmt(1715 - badgeW)}" y="31" width="${fmt(badgeW)}" height="30" rx="${fmt(Math.min(r, 8))}" fill="${c.duocS}"/>
       ${multilineText({ x: 1715 - badgeW / 2, y: 46, text: t.badge, fontSize: fs(7.5), fontFamily: sans, fontWeight: "700", fill: "#FFFFFF" })}
-      <line x1="45" y1="78" x2="1715" y2="78" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.3))}"/>
-      <line x1="45" y1="78" x2="285" y2="78" stroke="${c.duocK}" stroke-width="${fmt(lw(2.3))}"/>
       ${multilineText({ x: 45, y: 105, text: t.subtitle, fontSize: fs(7.85), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, anchor: "start" })}
-    </g>`);
+    </g>
+    ${selectablePathEl({ id: "headerRule", d: "M 45 78 L 1715 78", cfg: hrCfg, selectedSet, isExport })}
+    ${!hrCfg.hidden && !(state.elStyles?.headerRule?.stroke) ? `<line x1="45" y1="78" x2="285" y2="78" stroke="${c.duocK}" stroke-width="${fmt(hrCfg.strokeWidth)}" pointer-events="none"/>` : ""}`);
   }
 
-  // 2. Horizontal Band
+  // 2. Horizontal Band (clickable, draggable, styleable!)
   if (L.horizontalBand) {
-    parts.push(`<rect x="45" y="${fmt(cy0 - 95)}" width="1273" height="190" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3.2, 2.4], st)}"/>`);
+    const hbCfg = elCfg(state, c, "horizontalBand", { stroke: "duocPrimary", fill: "bandBg", fillOpacity: 1, strokeWidth: lw(1.4), dash: "raw", radius: r });
+    if (!hbCfg.hidden) {
+      const hbx = 45 + dx("horizontalBand"), hby = cy0 - 95 + dy("horizontalBand");
+      const da = resolveDashAttr(hbCfg.dash, hbCfg.strokeWidth, dash([3.2, 2.4], st));
+      const sel = !isExport && hasSel(selectedSet, "horizontalBand") ? selectionRing(hbx, hby, 1273, 190, hbCfg.radius, c.duocPrimary) : "";
+      parts.push(`<g data-node="horizontalBand" data-drag="horizontalBand" class="draggable"${hbCfg.opacity < 1 ? ` opacity="${fmt(hbCfg.opacity)}"` : ""}>
+        ${sel}
+        <rect x="${fmt(hbx)}" y="${fmt(hby)}" width="1273" height="190" rx="${fmt(hbCfg.radius)}" fill="${hbCfg.fill}" fill-opacity="${fmt(hbCfg.fillOpacity)}" stroke="${hbCfg.stroke}" stroke-width="${fmt(hbCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
   }
 
   // 2b. Custom Shapes & Strokes (BACK layer — behind canonical nodes)
@@ -412,12 +483,28 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
     }
   }
 
-  // 3. Two Symmetrical Dotted Ovals
+  // 3. Two Symmetrical Dotted Ovals (independently clickable, draggable, styleable!)
   if (L.ovals) {
-    parts.push(`<g pointer-events="none">
-      <ellipse cx="${fmt(lPole.cx)}" cy="${fmt(lPole.cy)}" rx="150" ry="215" fill="#FFFFFF" fill-opacity="0.84" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.15))}" stroke-dasharray="${dash([2.4, 2.3], st)}"/>
-      <ellipse cx="${fmt(rPole.cx)}" cy="${fmt(rPole.cy)}" rx="150" ry="215" fill="#FFFFFF" fill-opacity="0.84" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.15))}" stroke-dasharray="${dash([2.4, 2.3], st)}"/>
-    </g>`);
+    const olCfg = elCfg(state, c, "ovalLeft", { stroke: "obsidian", fill: "#FFFFFF", fillOpacity: 0.84, strokeWidth: lw(1.15), dash: "raw" });
+    if (!olCfg.hidden) {
+      const ox = lPole.cx + dx("ovalLeft"), oy = lPole.cy + dy("ovalLeft");
+      const da = resolveDashAttr(olCfg.dash, olCfg.strokeWidth, dash([2.4, 2.3], st));
+      const sel = !isExport && hasSel(selectedSet, "ovalLeft") ? `<ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="156" ry="221" fill="none" stroke="#12A8AE" stroke-width="2.4" stroke-dasharray="7,4" pointer-events="none"/>` : "";
+      parts.push(`<g data-node="ovalLeft" data-drag="ovalLeft" class="draggable"${olCfg.opacity < 1 ? ` opacity="${fmt(olCfg.opacity)}"` : ""}>
+        ${sel}
+        <ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="150" ry="215" fill="${olCfg.fill}" fill-opacity="${fmt(olCfg.fillOpacity)}" stroke="${olCfg.stroke}" stroke-width="${fmt(olCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
+    const orCfg = elCfg(state, c, "ovalRight", { stroke: "obsidian", fill: "#FFFFFF", fillOpacity: 0.84, strokeWidth: lw(1.15), dash: "raw" });
+    if (!orCfg.hidden) {
+      const ox = rPole.cx + dx("ovalRight"), oy = rPole.cy + dy("ovalRight");
+      const da = resolveDashAttr(orCfg.dash, orCfg.strokeWidth, dash([2.4, 2.3], st));
+      const sel = !isExport && hasSel(selectedSet, "ovalRight") ? `<ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="156" ry="221" fill="none" stroke="#12A8AE" stroke-width="2.4" stroke-dasharray="7,4" pointer-events="none"/>` : "";
+      parts.push(`<g data-node="ovalRight" data-drag="ovalRight" class="draggable"${orCfg.opacity < 1 ? ` opacity="${fmt(orCfg.opacity)}"` : ""}>
+        ${sel}
+        <ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="150" ry="215" fill="${orCfg.fill}" fill-opacity="${fmt(orCfg.fillOpacity)}" stroke="${orCfg.stroke}" stroke-width="${fmt(orCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
   }
 
   if (L.ovalLabels) {
@@ -442,12 +529,11 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
       const crossPlum = L.learnersOuter && rPole.duocX > Math.min(mStartX, mEndX) + 12 && rPole.duocX < Math.max(mStartX, mEndX) - 12 && sY > learn.cy && sY < rPole.top;
       const halo = crossPlum ? `<line x1="${fmt(rPole.duocX - 18)}" y1="${fmt(sY)}" x2="${fmt(rPole.duocX + 18)}" y2="${fmt(sY)}" stroke="${st.transparentBg ? "#FFFFFF" : c.canvasBg || "#FFFFFF"}" stroke-width="${fmt(lw(4.8))}"/>` : "";
       const labelX = Math.max(sBox.right + 76, Math.min(mEndX - 120, 1290));
-      parts.push(`<g data-node="mergeLabels" class="clickable">
-        ${halo}
-        <path d="M ${fmt(mStartX)} ${fmt(sY)} L ${fmt(mEndX)} ${fmt(sY)} L ${fmt(mEndX)} ${fmt(mEndY - 2)}" fill="none" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.75))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(mEndX)}" y1="${fmt(Math.min(sY, mEndY - 26))}" x2="${fmt(mEndX)}" y2="${fmt(mEndY - 1)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-duoc-sm)"/>
-        ${pillLabel(labelX, sY - 16, t.mergeS, fs(6.3), sans, c.duocS, st.transparentBg ? "rgba(255,255,255,0.9)" : c.canvasBg || "#FFFFFF")}
-      </g>`);
+      const msCfg = elCfg(state, c, "mergeS", { stroke: "duocPrimary", strokeWidth: lw(1.75), dash: "raw" });
+      if (!msCfg.hidden) {
+        parts.push(`${halo}${selectablePathEl({ id: "mergeS", d: `M ${fmt(mStartX)} ${fmt(sY)} L ${fmt(mEndX)} ${fmt(sY)} L ${fmt(mEndX)} ${fmt(mEndY - 2)}`, cfg: msCfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "mergeS", "e", "url(#arr-duoc-sm)") })}
+        <g data-node="mergeLabels" class="clickable">${pillLabel(labelX, sY - 16, t.mergeS, fs(6.3), sans, c.duocS, st.transparentBg ? "rgba(255,255,255,0.9)" : c.canvasBg || "#FFFFFF")}</g>`);
+      }
     }
 
     // Bottom merge: K -> Competency Panel Bottom
@@ -458,21 +544,18 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
       const crossBronze = L.expertsOuter && rPole.duocX > Math.min(mStartX, mEndX) + 12 && rPole.duocX < Math.max(mStartX, mEndX) - 12 && kY < exp.cy && kY > rPole.bottom;
       const halo = crossBronze ? `<line x1="${fmt(rPole.duocX - 18)}" y1="${fmt(kY)}" x2="${fmt(rPole.duocX + 18)}" y2="${fmt(kY)}" stroke="${st.transparentBg ? "#FFFFFF" : c.canvasBg || "#FFFFFF"}" stroke-width="${fmt(lw(4.8))}"/>` : "";
       const labelX = Math.max(kBox.right + 76, Math.min(mEndX - 120, 1290));
-      parts.push(`<g data-node="mergeLabels" class="clickable">
-        ${halo}
-        <path d="M ${fmt(mStartX)} ${fmt(kY)} L ${fmt(mEndX)} ${fmt(kY)} L ${fmt(mEndX)} ${fmt(mEndY + 2)}" fill="none" stroke="${c.duocK}" stroke-width="${fmt(lw(1.75))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(mEndX)}" y1="${fmt(Math.max(kY, mEndY + 26))}" x2="${fmt(mEndX)}" y2="${fmt(mEndY + 1)}" stroke="${c.duocK}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-duoc-k)"/>
-        ${pillLabel(labelX, kY + 18, t.mergeK, fs(6.3), sans, c.duocK, st.transparentBg ? "rgba(255,255,255,0.9)" : c.canvasBg || "#FFFFFF")}
-      </g>`);
+      const mkCfg = elCfg(state, c, "mergeK", { stroke: "duocK", strokeWidth: lw(1.75), dash: "raw" });
+      if (!mkCfg.hidden) {
+        parts.push(`${halo}${selectablePathEl({ id: "mergeK", d: `M ${fmt(mStartX)} ${fmt(kY)} L ${fmt(mEndX)} ${fmt(kY)} L ${fmt(mEndX)} ${fmt(mEndY + 2)}`, cfg: mkCfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "mergeK", "e", "url(#arr-duoc-k)") })}
+        <g data-node="mergeLabels" class="clickable">${pillLabel(labelX, kY + 18, t.mergeK, fs(6.3), sans, c.duocK, st.transparentBg ? "rgba(255,255,255,0.9)" : c.canvasBg || "#FFFFFF")}</g>`);
+      }
     }
   }
 
   // 5. Horizontal Progression Arrows (Left Pole -> Core -> Right Pole)
   if (L.coreArcs) {
-    parts.push(`<g pointer-events="none">
-      <line x1="${fmt(lPole.right + 2)}" y1="${fmt(lPole.cy)}" x2="${fmt(core.cx - core.rArc - 16)}" y2="${fmt(core.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-duoc)"/>
-      <line x1="${fmt(core.cx + core.rArc + 16)}" y1="${fmt(core.cy)}" x2="${fmt(rPole.left - 4)}" y2="${fmt(rPole.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-duoc)"/>
-    </g>`);
+    parts.push(selectablePathEl({ id: "arrLeftCore", d: `M ${fmt(lPole.right + 2)} ${fmt(lPole.cy)} L ${fmt(core.cx - core.rArc - 16)} ${fmt(core.cy)}`, cfg: elCfg(state, c, "arrLeftCore", { stroke: "duocPrimary", strokeWidth: lw(2.6), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrLeftCore", "e", "url(#arr-duoc)") }));
+    parts.push(selectablePathEl({ id: "arrCoreRight", d: `M ${fmt(core.cx + core.rArc + 16)} ${fmt(core.cy)} L ${fmt(rPole.left - 4)} ${fmt(rPole.cy)}`, cfg: elCfg(state, c, "arrCoreRight", { stroke: "duocPrimary", strokeWidth: lw(2.6), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrCoreRight", "e", "url(#arr-duoc)") }));
   }
 
   // 6. Outer Calipers (Learners Top & Experts Bottom)
@@ -481,22 +564,24 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
     const rX = Math.max(rPole.duocX, learn.right + 40);
     const inhX = (lX + learn.left) / 2;
     const enaX = (rX + learn.right) / 2;
+    const calL = elCfg(state, c, "caliperLearners", { stroke: "learner", strokeWidth: lw(1.7), dash: "raw" });
     const sel = !isExport && hasSel(selectedSet, "learnersOuter") ? selectionRing(learn.left, learn.cy - lbH / 2, lbW, lbH, r, c.learner) : "";
-    parts.push(`<g pointer-events="none">
-      <path d="M ${fmt(lPole.duocX)} ${fmt(lPole.top - 4)} L ${fmt(lPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.top - 4)}" fill="none" stroke="${c.learner}" stroke-width="${fmt(lw(1.7))}" stroke-dasharray="${dash([2.4, 1.8], st)}"/>
-      <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.top - 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.top - 2)}" stroke="${c.learner}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-learner)"/>
-      <line x1="${fmt(rPole.duocX)}" y1="${fmt(rPole.top - 26)}" x2="${fmt(rPole.duocX)}" y2="${fmt(rPole.top - 2)}" stroke="${c.learner}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-learner)"/>
-      ${pillLabel(inhX, learn.cy - 2, t.inheritText, fs(8.0), sans, c.learner, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
-      ${pillLabel(enaX, learn.cy - 2, t.enactText, fs(8.0), sans, c.learner, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
-    </g>
-    <g data-node="learnersOuter" data-drag="learnersOuter" class="draggable">
+    const lNodeCfg = elCfg(state, c, "learnersOuter", { stroke: "learner", fill: c.learnerBg || "#FAF6FA", strokeWidth: lw(1.55), dash: "solid", radius: r });
+    parts.push(`${selectablePathEl({ id: "caliperLearners", d: `M ${fmt(lPole.duocX)} ${fmt(lPole.top - 4)} L ${fmt(lPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(learn.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.top - 4)}`, cfg: calL, defaultDashRaw: dash([2.4, 1.8], st), selectedSet, isExport })}
+    ${!calL.hidden ? `<g pointer-events="none">
+      <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.top - 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.top - 2)}" stroke="${calL.stroke}" stroke-width="${fmt(calL.strokeWidth * 1.08)}" marker-end="${lineMarkerId(state, "caliperLearners", "e", "url(#arr-learner)")}"/>
+      <line x1="${fmt(rPole.duocX)}" y1="${fmt(rPole.top - 26)}" x2="${fmt(rPole.duocX)}" y2="${fmt(rPole.top - 2)}" stroke="${calL.stroke}" stroke-width="${fmt(calL.strokeWidth * 1.08)}" marker-end="${lineMarkerId(state, "caliperLearners", "e", "url(#arr-learner)")}"/>
+      ${pillLabel(inhX, learn.cy - 2, t.inheritText, fs(8.0), sans, calL.stroke, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
+      ${pillLabel(enaX, learn.cy - 2, t.enactText, fs(8.0), sans, calL.stroke, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
+    </g>` : ""}
+    ${!lNodeCfg.hidden ? `<g data-node="learnersOuter" data-drag="learnersOuter" class="draggable"${lNodeCfg.opacity < 1 ? ` opacity="${fmt(lNodeCfg.opacity)}"` : ""}>
       ${sel}
-      <rect x="${fmt(learn.left)}" y="${fmt(learn.cy - lbH / 2)}" width="${fmt(lbW)}" height="${fmt(lbH)}" rx="${fmt(r)}" fill="${c.learnerBg || "#FAF6FA"}" stroke="${c.learner}" stroke-width="${fmt(lw(1.55))}"/>
+      <rect x="${fmt(learn.left)}" y="${fmt(learn.cy - lbH / 2)}" width="${fmt(lbW)}" height="${fmt(lbH)}" rx="${fmt(lNodeCfg.radius)}" fill="${lNodeCfg.fill}" fill-opacity="${fmt(lNodeCfg.fillOpacity)}" stroke="${lNodeCfg.stroke}" stroke-width="${fmt(lNodeCfg.strokeWidth)}"${resolveDashAttr(lNodeCfg.dash, lNodeCfg.strokeWidth) ? ` stroke-dasharray="${resolveDashAttr(lNodeCfg.dash, lNodeCfg.strokeWidth)}"` : ""}/>
       ${t.learnersGloss
         ? `${multilineText({ x: learn.cx, y: learn.cy - 7, text: t.learnersLabel, fontSize: fs(11.4), fontFamily: sans, fontWeight: "700", fill: c.learner })}
            ${multilineText({ x: learn.cx, y: learn.cy + 16, text: t.learnersGloss, fontSize: fs(5.9), fontFamily: sans, fontStyle: "italic", fill: c.learner })}`
         : multilineText({ x: learn.cx, y: learn.cy, text: t.learnersLabel, fontSize: fs(11.6), fontFamily: sans, fontWeight: "700", fill: c.learner })}
-    </g>`);
+    </g>` : ""}`);
   }
 
   if (L.expertsOuter) {
@@ -504,22 +589,24 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
     const rX = Math.max(rPole.duocX, exp.right + 40);
     const desX = (lX + exp.left) / 2;
     const preX = (rX + exp.right) / 2;
+    const calE = elCfg(state, c, "caliperExperts", { stroke: "expert", strokeWidth: lw(1.7), dash: "raw" });
     const sel = !isExport && hasSel(selectedSet, "expertsOuter") ? selectionRing(exp.left, exp.cy - lbH / 2, lbW, lbH, r, c.expert) : "";
-    parts.push(`<g pointer-events="none">
-      <path d="M ${fmt(lPole.duocX)} ${fmt(lPole.bottom + 4)} L ${fmt(lPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.bottom + 4)}" fill="none" stroke="${c.expert}" stroke-width="${fmt(lw(1.7))}" stroke-dasharray="${dash([2.4, 1.8], st)}"/>
-      <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.bottom + 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.bottom + 2)}" stroke="${c.expert}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-expert)"/>
-      <line x1="${fmt(rPole.duocX)}" y1="${fmt(rPole.bottom + 26)}" x2="${fmt(rPole.duocX)}" y2="${fmt(rPole.bottom + 2)}" stroke="${c.expert}" stroke-width="${fmt(lw(1.85))}" marker-end="url(#arr-expert)"/>
-      ${pillLabel(desX, exp.cy + 2, t.designText, fs(8.0), sans, c.expert, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
-      ${pillLabel(preX, exp.cy + 2, t.predictText, fs(8.0), sans, c.expert, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
-    </g>
-    <g data-node="expertsOuter" data-drag="expertsOuter" class="draggable">
+    const eNodeCfg = elCfg(state, c, "expertsOuter", { stroke: "expert", fill: c.expertBg || "#FBF7F2", strokeWidth: lw(1.55), dash: "solid", radius: r });
+    parts.push(`${selectablePathEl({ id: "caliperExperts", d: `M ${fmt(lPole.duocX)} ${fmt(lPole.bottom + 4)} L ${fmt(lPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(exp.cy)} L ${fmt(rPole.duocX)} ${fmt(rPole.bottom + 4)}`, cfg: calE, defaultDashRaw: dash([2.4, 1.8], st), selectedSet, isExport })}
+    ${!calE.hidden ? `<g pointer-events="none">
+      <line x1="${fmt(lPole.duocX)}" y1="${fmt(lPole.bottom + 26)}" x2="${fmt(lPole.duocX)}" y2="${fmt(lPole.bottom + 2)}" stroke="${calE.stroke}" stroke-width="${fmt(calE.strokeWidth * 1.08)}" marker-end="${lineMarkerId(state, "caliperExperts", "e", "url(#arr-expert)")}"/>
+      <line x1="${fmt(rPole.duocX)}" y1="${fmt(rPole.bottom + 26)}" x2="${fmt(rPole.duocX)}" y2="${fmt(rPole.bottom + 2)}" stroke="${calE.stroke}" stroke-width="${fmt(calE.strokeWidth * 1.08)}" marker-end="${lineMarkerId(state, "caliperExperts", "e", "url(#arr-expert)")}"/>
+      ${pillLabel(desX, exp.cy + 2, t.designText, fs(8.0), sans, calE.stroke, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
+      ${pillLabel(preX, exp.cy + 2, t.predictText, fs(8.0), sans, calE.stroke, st.transparentBg ? "rgba(255,255,255,0.92)" : c.canvasBg || "#FFFFFF")}
+    </g>` : ""}
+    ${!eNodeCfg.hidden ? `<g data-node="expertsOuter" data-drag="expertsOuter" class="draggable"${eNodeCfg.opacity < 1 ? ` opacity="${fmt(eNodeCfg.opacity)}"` : ""}>
       ${sel}
-      <rect x="${fmt(exp.left)}" y="${fmt(exp.cy - lbH / 2)}" width="${fmt(lbW)}" height="${fmt(lbH)}" rx="${fmt(r)}" fill="${c.expertBg || "#FBF7F2"}" stroke="${c.expert}" stroke-width="${fmt(lw(1.55))}"/>
+      <rect x="${fmt(exp.left)}" y="${fmt(exp.cy - lbH / 2)}" width="${fmt(lbW)}" height="${fmt(lbH)}" rx="${fmt(eNodeCfg.radius)}" fill="${eNodeCfg.fill}" fill-opacity="${fmt(eNodeCfg.fillOpacity)}" stroke="${eNodeCfg.stroke}" stroke-width="${fmt(eNodeCfg.strokeWidth)}"${resolveDashAttr(eNodeCfg.dash, eNodeCfg.strokeWidth) ? ` stroke-dasharray="${resolveDashAttr(eNodeCfg.dash, eNodeCfg.strokeWidth)}"` : ""}/>
       ${t.expertsGloss
         ? `${multilineText({ x: exp.cx, y: exp.cy - 7, text: t.expertsLabel, fontSize: fs(11.4), fontFamily: sans, fontWeight: "700", fill: c.expert })}
            ${multilineText({ x: exp.cx, y: exp.cy + 16, text: t.expertsGloss, fontSize: fs(5.9), fontFamily: sans, fontStyle: "italic", fill: c.expert })}`
         : multilineText({ x: exp.cx, y: exp.cy, text: t.expertsLabel, fontSize: fs(11.6), fontFamily: sans, fontWeight: "700", fill: c.expert })}
-    </g>`);
+    </g>` : ""}`);
   }
 
   // 7. Left & Right Grammatical Pole Boxes
@@ -566,7 +653,7 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
   // 9. Inner Vertical Outcomes (S Top, K Bottom)
   if (L.skillsInner) {
     const sel = !isExport && hasSel(selectedSet, "skillsInner") ? selectionRing(sBox.x, sBox.y, sBox.w, sBox.h, r, c.duocS) : "";
-    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy - core.rArc - 4)}" x2="${fmt(sBox.cx)}" y2="${fmt(sBox.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.8))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
+    parts.push(`${selectablePathEl({ id: "arrCoreS", d: `M ${fmt(core.cx)} ${fmt(core.cy - core.rArc - 4)} L ${fmt(sBox.cx)} ${fmt(sBox.bottom + 4)}`, cfg: elCfg(state, c, "arrCoreS", { stroke: "duocPrimary", strokeWidth: lw(2.8), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrCoreS", "e", "url(#arr-duoc)") })}
     <g data-node="skillsInner" data-drag="skillsInner" class="draggable">
       ${sel}
       <rect x="${fmt(sBox.x)}" y="${fmt(sBox.y)}" width="${fmt(sBox.w)}" height="${fmt(sBox.h)}" rx="${fmt(r)}" fill="#FFFFFF" stroke="${c.duocS}" stroke-width="${fmt(lw(1.45))}"/>
@@ -580,7 +667,7 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
 
   if (L.knowledgeInner) {
     const sel = !isExport && hasSel(selectedSet, "knowledgeInner") ? selectionRing(kBox.x, kBox.y, kBox.w, kBox.h, r, c.duocK) : "";
-    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy + core.rArc + 4)}" x2="${fmt(kBox.cx)}" y2="${fmt(kBox.top - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.8))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
+    parts.push(`${selectablePathEl({ id: "arrCoreK", d: `M ${fmt(core.cx)} ${fmt(core.cy + core.rArc + 4)} L ${fmt(kBox.cx)} ${fmt(kBox.top - 4)}`, cfg: elCfg(state, c, "arrCoreK", { stroke: "duocPrimary", strokeWidth: lw(2.8), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrCoreK", "e", "url(#arr-duoc)") })}
     <g data-node="knowledgeInner" data-drag="knowledgeInner" class="draggable">
       ${sel}
       <rect x="${fmt(kBox.x)}" y="${fmt(kBox.y)}" width="${fmt(kBox.w)}" height="${fmt(kBox.h)}" rx="${fmt(r)}" fill="#FFFFFF" stroke="${c.duocK}" stroke-width="${fmt(lw(1.45))}"/>
@@ -595,7 +682,7 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
   // 10. Right Horizontal Outcome: Attitude (A)
   if (L.attitudeRight) {
     const sel = !isExport && hasSel(selectedSet, "attitudeRight") ? selectionRing(aBox.x, aBox.y, aBox.w, aBox.h, r, c.duocA) : "";
-    parts.push(`<line x1="${fmt(rPole.right + 2)}" y1="${fmt(rPole.cy)}" x2="${fmt(aBox.x - 4)}" y2="${fmt(aBox.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.6))}" marker-end="url(#arr-duoc)" pointer-events="none"/>
+    parts.push(`${selectablePathEl({ id: "arrRightA", d: `M ${fmt(rPole.right + 2)} ${fmt(rPole.cy)} L ${fmt(aBox.x - 4)} ${fmt(aBox.cy)}`, cfg: elCfg(state, c, "arrRightA", { stroke: "duocPrimary", strokeWidth: lw(2.6), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrRightA", "e", "url(#arr-duoc)") })}
     <g data-node="attitudeRight" data-drag="attitudeRight" class="draggable">
       ${sel}
       <rect x="${fmt(aBox.x)}" y="${fmt(aBox.y)}" width="${fmt(aBox.w)}" height="${fmt(aBox.h)}" rx="${fmt(r)}" fill="#FFFFFF" stroke="${c.duocA}" stroke-width="${fmt(lw(1.45))}"/>
@@ -611,7 +698,7 @@ export function buildSvgInner(state, selectedIds = null, isExport = false, previ
   if (L.competencyPanel) {
     const sel = !isExport && hasSel(selectedSet, "competencyPanel") ? selectionRing(panel.x, panel.y, panel.w, panel.h, r, c.obsidian) : "";
     const midArrow = L.attitudeRight
-      ? `<line x1="${fmt(aBox.right + 2)}" y1="${fmt(aBox.cy)}" x2="${fmt(panel.x - 4)}" y2="${fmt(panel.cy)}" stroke="${c.duocA}" stroke-width="${fmt(lw(2.55))}" marker-end="url(#arr-duoc-a)" pointer-events="none"/>`
+      ? selectablePathEl({ id: "arrAPanel", d: `M ${fmt(aBox.right + 2)} ${fmt(aBox.cy)} L ${fmt(panel.x - 4)} ${fmt(panel.cy)}`, cfg: elCfg(state, c, "arrAPanel", { stroke: "duocA", strokeWidth: lw(2.55), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrAPanel", "e", "url(#arr-duoc-a)") })
       : "";
     const rowData = [
       { yTop: panel.y + 68, h: 84, rc: c.duocS, bg: c.tint1, letter: "S", title: t.compSTitle, desc: t.compSDesc },
@@ -812,6 +899,7 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
     ${markerDef("arr-obsidian", c.obsidian, mScale * 1.0)}
     ${markerDef("arr-obsidian-sm", c.obsidian, mScale * 0.88)}
     ${shapeMarkerDefs(allShapesForDefs, c)}
+    ${customElMarkerDefs(state, c, 1)}
     <marker id="arr-duoc-rev" viewBox="0 0 12 10" refX="1.8" refY="5" markerWidth="${fmt(10 * mScale)}" markerHeight="${fmt(10 * mScale)}" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M11,0.8 L0.8,5 L11,9.2 Z" fill="${c.duocPrimary}"/>
     </marker>
@@ -835,23 +923,50 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
   // 1. Header
   if (L.header) {
     const sel = !isExport && hasSel(selectedSet, "header") ? selectionRing(40, 20, 1520, 92, 6, c.duocPrimary) : "";
+    const hrCfg = elCfg(state, c, "headerRule", { stroke: "duocPrimary", strokeWidth: lw(2.0), dash: "solid" });
     parts.push(`<g data-node="header" class="clickable">
       ${sel}
       ${multilineText({ x: 45, y: 42, text: t.title, fontSize: fs(14.6), fontFamily: sans, fontWeight: "700", fill: c.obsidian, anchor: "start" })}
-      <line x1="45" y1="72" x2="1555" y2="72" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.0))}"/>
       ${multilineText({ x: 45, y: 98, text: t.subtitle, fontSize: fs(8.0), fontFamily: sans, fontStyle: "italic", fill: c.captionMuted, anchor: "start" })}
-    </g>`);
+    </g>
+    ${selectablePathEl({ id: "headerRule", d: "M 45 72 L 1555 72", cfg: hrCfg, selectedSet, isExport })}`);
   }
 
-  // 2. Background Double-Cross Bands
+  // 2. Background Double-Cross Bands (every rectangle clickable, draggable, editable, deletable!)
   if (L.horizontalBand) {
-    parts.push(`<rect x="45" y="${fmt(cy0 - 92)}" width="1510" height="184" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.2))}" stroke-dasharray="${dash([4, 3], st)}"/>`);
+    const hbCfg = elCfg(state, c, "horizontalBand", { stroke: "duocPrimary", fill: "bandBg", fillOpacity: 1, strokeWidth: lw(1.2), dash: "raw", radius: r });
+    if (!hbCfg.hidden) {
+      const hbx = 45 + dx("horizontalBand"), hby = cy0 - 92 + dy("horizontalBand");
+      const da = resolveDashAttr(hbCfg.dash, hbCfg.strokeWidth, dash([4, 3], st));
+      const sel = !isExport && hasSel(selectedSet, "horizontalBand") ? selectionRing(hbx, hby, 1510, 184, hbCfg.radius, c.duocPrimary) : "";
+      parts.push(`<g data-node="horizontalBand" data-drag="horizontalBand" class="draggable"${hbCfg.opacity < 1 ? ` opacity="${fmt(hbCfg.opacity)}"` : ""}>
+        ${sel}
+        <rect x="${fmt(hbx)}" y="${fmt(hby)}" width="1510" height="184" rx="${fmt(hbCfg.radius)}" fill="${hbCfg.fill}" fill-opacity="${fmt(hbCfg.fillOpacity)}" stroke="${hbCfg.stroke}" stroke-width="${fmt(hbCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
   }
   if (L.verticalBand !== false) {
-    parts.push(`<rect x="${fmt(cx0 - 182)}" y="135" width="364" height="780" rx="${fmt(r)}" fill="${c.bandBg}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.2))}" stroke-dasharray="${dash([4, 3], st)}"/>`);
+    const vbCfg = elCfg(state, c, "verticalBand", { stroke: "duocPrimary", fill: "bandBg", fillOpacity: 1, strokeWidth: lw(1.2), dash: "raw", radius: r });
+    if (!vbCfg.hidden) {
+      const vbx = cx0 - 182 + dx("verticalBand"), vby = 135 + dy("verticalBand");
+      const da = resolveDashAttr(vbCfg.dash, vbCfg.strokeWidth, dash([4, 3], st));
+      const sel = !isExport && hasSel(selectedSet, "verticalBand") ? selectionRing(vbx, vby, 364, 780, vbCfg.radius, c.duocPrimary) : "";
+      parts.push(`<g data-node="verticalBand" data-drag="verticalBand" class="draggable"${vbCfg.opacity < 1 ? ` opacity="${fmt(vbCfg.opacity)}"` : ""}>
+        ${sel}
+        <rect x="${fmt(vbx)}" y="${fmt(vby)}" width="364" height="780" rx="${fmt(vbCfg.radius)}" fill="${vbCfg.fill}" fill-opacity="${fmt(vbCfg.fillOpacity)}" stroke="${vbCfg.stroke}" stroke-width="${fmt(vbCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
   }
   if (L.horizontalBand && L.verticalBand !== false) {
-    parts.push(`<rect x="${fmt(cx0 - 182)}" y="${fmt(cy0 - 92)}" width="364" height="184" fill="${st.transparentBg ? "transparent" : (c.canvasBg || "#FFFFFF")}" pointer-events="none"/>`);
+    const cpCfg = elCfg(state, c, "centerPatch", { stroke: "none", fill: st.transparentBg ? "none" : (c.canvasBg || "#FFFFFF"), fillOpacity: 1, strokeWidth: 1, dash: "solid", radius: 0 });
+    if (!cpCfg.hidden) {
+      const cpx = cx0 - 182 + dx("centerPatch"), cpy = cy0 - 92 + dy("centerPatch");
+      const sel = !isExport && hasSel(selectedSet, "centerPatch") ? selectionRing(cpx, cpy, 364, 184, 2, c.duocPrimary) : "";
+      parts.push(`<g data-node="centerPatch" data-drag="centerPatch" class="draggable"${cpCfg.opacity < 1 ? ` opacity="${fmt(cpCfg.opacity)}"` : ""}>
+        ${sel}
+        <rect x="${fmt(cpx)}" y="${fmt(cpy)}" width="364" height="184" rx="${fmt(cpCfg.radius)}" fill="${cpCfg.fill}" fill-opacity="${fmt(cpCfg.fillOpacity)}" stroke="${cpCfg.stroke}" stroke-width="${fmt(cpCfg.strokeWidth)}"/>
+      </g>`);
+    }
   }
 
   // 2b. Custom Shapes BACK layer
@@ -862,14 +977,28 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
     }
   }
 
-  // 3. Symmetrical Dotted Ovals
+  // 3. Symmetrical Dotted Ovals (independently clickable, draggable, editable, deletable!)
   if (L.ovals) {
-    const sel = !isExport && hasSel(selectedSet, "ovals") ? selectionRing(lx0 - 160, cy0 - 240, 320, 480, 12, c.obsidian) : "";
-    parts.push(`<g data-node="ovals" class="clickable">
-      ${sel}
-      <ellipse cx="${fmt(lPole.cx)}" cy="${fmt(lPole.cy)}" rx="157.5" ry="237.5" fill="${c.canvasBg || "#FFFFFF"}" fill-opacity="0.92" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3, 2.5], st)}"/>
-      <ellipse cx="${fmt(rPole.cx)}" cy="${fmt(rPole.cy)}" rx="157.5" ry="237.5" fill="${c.canvasBg || "#FFFFFF"}" fill-opacity="0.92" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.4))}" stroke-dasharray="${dash([3, 2.5], st)}"/>
-    </g>`);
+    const olCfg = elCfg(state, c, "ovalLeft", { stroke: "obsidian", fill: c.canvasBg || "#FFFFFF", fillOpacity: 0.92, strokeWidth: lw(1.4), dash: "raw" });
+    if (!olCfg.hidden) {
+      const ox = lPole.cx + dx("ovalLeft"), oy = lPole.cy + dy("ovalLeft");
+      const da = resolveDashAttr(olCfg.dash, olCfg.strokeWidth, dash([3, 2.5], st));
+      const sel = !isExport && hasSel(selectedSet, "ovalLeft") ? `<ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="163" ry="243" fill="none" stroke="${c.duocPrimary}" stroke-width="2.4" stroke-dasharray="7,4" pointer-events="none"/>` : "";
+      parts.push(`<g data-node="ovalLeft" data-drag="ovalLeft" class="draggable"${olCfg.opacity < 1 ? ` opacity="${fmt(olCfg.opacity)}"` : ""}>
+        ${sel}
+        <ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="157.5" ry="237.5" fill="${olCfg.fill}" fill-opacity="${fmt(olCfg.fillOpacity)}" stroke="${olCfg.stroke}" stroke-width="${fmt(olCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
+    const orCfg = elCfg(state, c, "ovalRight", { stroke: "obsidian", fill: c.canvasBg || "#FFFFFF", fillOpacity: 0.92, strokeWidth: lw(1.4), dash: "raw" });
+    if (!orCfg.hidden) {
+      const ox = rPole.cx + dx("ovalRight"), oy = rPole.cy + dy("ovalRight");
+      const da = resolveDashAttr(orCfg.dash, orCfg.strokeWidth, dash([3, 2.5], st));
+      const sel = !isExport && hasSel(selectedSet, "ovalRight") ? `<ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="163" ry="243" fill="none" stroke="${c.duocPrimary}" stroke-width="2.4" stroke-dasharray="7,4" pointer-events="none"/>` : "";
+      parts.push(`<g data-node="ovalRight" data-drag="ovalRight" class="draggable"${orCfg.opacity < 1 ? ` opacity="${fmt(orCfg.opacity)}"` : ""}>
+        ${sel}
+        <ellipse cx="${fmt(ox)}" cy="${fmt(oy)}" rx="157.5" ry="237.5" fill="${orCfg.fill}" fill-opacity="${fmt(orCfg.fillOpacity)}" stroke="${orCfg.stroke}" stroke-width="${fmt(orCfg.strokeWidth)}"${da ? ` stroke-dasharray="${da}"` : ""}/>
+      </g>`);
+    }
   }
 
   // 4. Orthogonal Dotted Callout Connectors & Cards (1–4)
@@ -878,53 +1007,45 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
     if (L.callout1 !== false && L.expertsInner !== false && L.rightPole !== false) {
       const box = calloutBox((exp.right + rPole.cx) / 2 - 15 + dx("callout1"), 745 + dy("callout1"), t.callout1, fs(5.75), sans, c.obsidian, c.canvasBg || "#FFFFFF", c.lineMuted, lw(0.85), "top", Math.min(r, 6));
       const sel = !isExport && hasSel(selectedSet, "callout1") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.obsidian) : "";
-      parts.push(`<g pointer-events="none">
-        <path d="M ${fmt(exp.right)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.bottom + 8)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(rPole.cx)}" y1="${fmt(rPole.bottom + 24)}" x2="${fmt(rPole.cx)}" y2="${fmt(rPole.bottom + 4)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.7))}" marker-end="url(#arr-obsidian-sm)"/>
-      </g>
+      const e1Cfg = elCfg(state, c, "elbow1", { stroke: "obsidian", strokeWidth: lw(1.5), dash: "raw" });
+      parts.push(`${selectablePathEl({ id: "elbow1", d: `M ${fmt(exp.right)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(exp.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.bottom + 4)}`, cfg: e1Cfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "elbow1", "e", "url(#arr-obsidian-sm)") })}
       <g data-node="callout1" data-drag="callout1" class="draggable">${sel}${box.svg}</g>`);
     }
     // (2) Bottom-Left: Experts -> Pre-verbal
     if (L.callout2 !== false && L.expertsInner !== false && L.leftPole !== false) {
       const box = calloutBox((exp.x + lPole.cx) / 2 + 15 + dx("callout2"), 745 + dy("callout2"), t.callout2, fs(5.75), sans, c.obsidian, c.canvasBg || "#FFFFFF", c.lineMuted, lw(0.85), "top", Math.min(r, 6));
       const sel = !isExport && hasSel(selectedSet, "callout2") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.obsidian) : "";
-      parts.push(`<g pointer-events="none">
-        <path d="M ${fmt(exp.x)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.bottom + 8)}" fill="none" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.5))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(lPole.cx)}" y1="${fmt(lPole.bottom + 24)}" x2="${fmt(lPole.cx)}" y2="${fmt(lPole.bottom + 4)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.7))}" marker-end="url(#arr-obsidian-sm)"/>
-      </g>
+      const e2Cfg = elCfg(state, c, "elbow2", { stroke: "obsidian", strokeWidth: lw(1.5), dash: "raw" });
+      parts.push(`${selectablePathEl({ id: "elbow2", d: `M ${fmt(exp.x)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(exp.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.bottom + 4)}`, cfg: e2Cfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "elbow2", "e", "url(#arr-obsidian-sm)") })}
       <g data-node="callout2" data-drag="callout2" class="draggable">${sel}${box.svg}</g>`);
     }
     // (3) Top-Left: Learners -> Pre-verbal
     if (L.callout3 !== false && L.learnersInner !== false && L.leftPole !== false) {
       const box = calloutBox((learn.x + lPole.cx) / 2 + 15 + dx("callout3"), 308 + dy("callout3"), t.callout3, fs(5.75), sans, c.duocPrimary, c.tint1, c.duocPrimary, lw(0.9), "bottom", Math.min(r, 6));
       const sel = !isExport && hasSel(selectedSet, "callout3") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.duocPrimary) : "";
-      parts.push(`<g pointer-events="none">
-        <path d="M ${fmt(learn.x)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.y - 8)}" fill="none" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.6))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(lPole.cx)}" y1="${fmt(lPole.y - 24)}" x2="${fmt(lPole.cx)}" y2="${fmt(lPole.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-duoc-sm)"/>
-      </g>
+      const e3Cfg = elCfg(state, c, "elbow3", { stroke: "duocPrimary", strokeWidth: lw(1.6), dash: "raw" });
+      parts.push(`${selectablePathEl({ id: "elbow3", d: `M ${fmt(learn.x)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(learn.cy)} L ${fmt(lPole.cx)} ${fmt(lPole.y - 4)}`, cfg: e3Cfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "elbow3", "e", "url(#arr-duoc-sm)") })}
       <g data-node="callout3" data-drag="callout3" class="draggable">${sel}${box.svg}</g>`);
     }
     // (4) Top-Right: Learners -> Post-verbal
     if (L.callout4 !== false && L.learnersInner !== false && L.rightPole !== false) {
       const box = calloutBox((learn.right + rPole.cx) / 2 - 15 + dx("callout4"), 308 + dy("callout4"), t.callout4, fs(5.75), sans, c.duocPrimary, c.tint1, c.duocPrimary, lw(0.9), "bottom", Math.min(r, 6));
       const sel = !isExport && hasSel(selectedSet, "callout4") ? selectionRing(box.x, box.y, box.w, box.h, 4, c.duocPrimary) : "";
-      parts.push(`<g pointer-events="none">
-        <path d="M ${fmt(learn.right)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.y - 8)}" fill="none" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.6))}" stroke-dasharray="${dash([3, 2], st)}"/>
-        <line x1="${fmt(rPole.cx)}" y1="${fmt(rPole.y - 24)}" x2="${fmt(rPole.cx)}" y2="${fmt(rPole.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-duoc-sm)"/>
-      </g>
+      const e4Cfg = elCfg(state, c, "elbow4", { stroke: "duocPrimary", strokeWidth: lw(1.6), dash: "raw" });
+      parts.push(`${selectablePathEl({ id: "elbow4", d: `M ${fmt(learn.right)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(learn.cy)} L ${fmt(rPole.cx)} ${fmt(rPole.y - 4)}`, cfg: e4Cfg, defaultDashRaw: dash([3, 2], st), selectedSet, isExport, markerEnd: lineMarkerId(state, "elbow4", "e", "url(#arr-duoc-sm)") })}
       <g data-node="callout4" data-drag="callout4" class="draggable">${sel}${box.svg}</g>`);
     }
   }
 
-  // 5. Horizontal Flow Arrows
+  // 5. Horizontal Flow Arrows (all individually selectable!)
   if (L.disposition !== false && L.leftPole !== false) {
-    parts.push(`<line x1="${fmt(disp.right + 3)}" y1="${fmt(disp.cy)}" x2="${fmt(lPole.x - 4)}" y2="${fmt(lPole.cy)}" stroke="${c.obsidian}" stroke-width="${fmt(lw(1.8))}" marker-end="url(#arr-obsidian)" pointer-events="none"/>`);
+    parts.push(selectablePathEl({ id: "arrDispLeft", d: `M ${fmt(disp.right + 3)} ${fmt(disp.cy)} L ${fmt(lPole.x - 4)} ${fmt(lPole.cy)}`, cfg: elCfg(state, c, "arrDispLeft", { stroke: "obsidian", strokeWidth: lw(1.8), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrDispLeft", "e", "url(#arr-obsidian)") }));
   }
   if (L.coreArcs && L.leftPole !== false) {
-    parts.push(`<line x1="${fmt(lPole.right + 3)}" y1="${fmt(lPole.cy)}" x2="${fmt(core.cx - core.rArc - 10)}" y2="${fmt(core.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.3))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`);
+    parts.push(selectablePathEl({ id: "arrLeftCore", d: `M ${fmt(lPole.right + 3)} ${fmt(lPole.cy)} L ${fmt(core.cx - core.rArc - 10)} ${fmt(core.cy)}`, cfg: elCfg(state, c, "arrLeftCore", { stroke: "duocPrimary", strokeWidth: lw(2.3), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrLeftCore", "e", "url(#arr-duoc)") }));
   }
   if (L.coreArcs && L.rightPole !== false) {
-    parts.push(`<line x1="${fmt(core.cx + core.rArc + 10)}" y1="${fmt(core.cy)}" x2="${fmt(rPole.x - 4)}" y2="${fmt(rPole.cy)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.3))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`);
+    parts.push(selectablePathEl({ id: "arrCoreRight", d: `M ${fmt(core.cx + core.rArc + 10)} ${fmt(core.cy)} L ${fmt(rPole.x - 4)} ${fmt(rPole.cy)}`, cfg: elCfg(state, c, "arrCoreRight", { stroke: "duocPrimary", strokeWidth: lw(2.3), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrCoreRight", "e", "url(#arr-duoc)") }));
   }
 
   // 6. Leftmost Anchor: Disposition
@@ -979,12 +1100,12 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
     </g>`);
   }
 
-  // 9. Vertical Bidirectional Arrows (Core <-> Learners / Experts)
+  // 9. Vertical Bidirectional Arrows (Core <-> Learners / Experts — selectable!)
   if (L.coreArcs && L.learnersInner !== false) {
-    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy - core.rArc - 4)}" x2="${fmt(learn.cx)}" y2="${fmt(learn.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.7))}" marker-start="url(#arr-duoc-rev)" marker-end="url(#arr-duoc-sm)" pointer-events="none"/>`);
+    parts.push(selectablePathEl({ id: "arrCoreLearners", d: `M ${fmt(core.cx)} ${fmt(core.cy - core.rArc - 4)} L ${fmt(learn.cx)} ${fmt(learn.bottom + 4)}`, cfg: elCfg(state, c, "arrCoreLearners", { stroke: "duocPrimary", strokeWidth: lw(1.7), dash: "solid" }), selectedSet, isExport, markerStart: lineMarkerId(state, "arrCoreLearners", "s", "url(#arr-duoc-rev)"), markerEnd: lineMarkerId(state, "arrCoreLearners", "e", "url(#arr-duoc-sm)") }));
   }
   if (L.coreArcs && L.expertsInner !== false) {
-    parts.push(`<line x1="${fmt(core.cx)}" y1="${fmt(core.cy + core.rArc + 4)}" x2="${fmt(exp.cx)}" y2="${fmt(exp.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(1.7))}" marker-start="url(#arr-duoc-rev)" marker-end="url(#arr-duoc-sm)" pointer-events="none"/>`);
+    parts.push(selectablePathEl({ id: "arrCoreExperts", d: `M ${fmt(core.cx)} ${fmt(core.cy + core.rArc + 4)} L ${fmt(exp.cx)} ${fmt(exp.y - 4)}`, cfg: elCfg(state, c, "arrCoreExperts", { stroke: "duocPrimary", strokeWidth: lw(1.7), dash: "solid" }), selectedSet, isExport, markerStart: lineMarkerId(state, "arrCoreExperts", "s", "url(#arr-duoc-rev)"), markerEnd: lineMarkerId(state, "arrCoreExperts", "e", "url(#arr-duoc-sm)") }));
   }
 
   // 10. Inner Actor Boxes: Learners (Top) & Experts (Bottom)
@@ -1010,7 +1131,7 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
   // 11. Outer Outcome Boxes: Skills (Top) & Knowledge (Bottom)
   if (L.skillsOuter !== false) {
     const arrowUp = L.learnersInner !== false
-      ? `<line x1="${fmt(learn.cx)}" y1="${fmt(learn.y - 3)}" x2="${fmt(skills.cx)}" y2="${fmt(skills.bottom + 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.5))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`
+      ? selectablePathEl({ id: "arrLearnersSkills", d: `M ${fmt(learn.cx)} ${fmt(learn.y - 3)} L ${fmt(skills.cx)} ${fmt(skills.bottom + 4)}`, cfg: elCfg(state, c, "arrLearnersSkills", { stroke: "duocPrimary", strokeWidth: lw(2.5), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrLearnersSkills", "e", "url(#arr-duoc)") })
       : "";
     const sel = !isExport && hasSel(selectedSet, "skillsOuter") ? selectionRing(skills.x, skills.y, skills.w, skills.h, r, c.obsidian) : "";
     parts.push(`${arrowUp}<g data-node="skillsOuter" data-drag="skillsOuter" class="draggable">
@@ -1024,7 +1145,7 @@ function buildSloCrossSvgInner(state, selectedIds = null, isExport = false, prev
   }
   if (L.knowledgeOuter !== false) {
     const arrowDown = L.expertsInner !== false
-      ? `<line x1="${fmt(exp.cx)}" y1="${fmt(exp.bottom + 3)}" x2="${fmt(know.cx)}" y2="${fmt(know.y - 4)}" stroke="${c.duocPrimary}" stroke-width="${fmt(lw(2.5))}" marker-end="url(#arr-duoc)" pointer-events="none"/>`
+      ? selectablePathEl({ id: "arrExpertsKnowledge", d: `M ${fmt(exp.cx)} ${fmt(exp.bottom + 3)} L ${fmt(know.cx)} ${fmt(know.y - 4)}`, cfg: elCfg(state, c, "arrExpertsKnowledge", { stroke: "duocPrimary", strokeWidth: lw(2.5), dash: "solid" }), selectedSet, isExport, markerEnd: lineMarkerId(state, "arrExpertsKnowledge", "e", "url(#arr-duoc)") })
       : "";
     const sel = !isExport && hasSel(selectedSet, "knowledgeOuter") ? selectionRing(know.x, know.y, know.w, know.h, r, c.obsidian) : "";
     parts.push(`${arrowDown}<g data-node="knowledgeOuter" data-drag="knowledgeOuter" class="draggable">
