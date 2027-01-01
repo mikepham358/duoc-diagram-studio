@@ -1,7 +1,7 @@
 // ĐƯỢC Paradigm Studio (v1.4) — Main Interactive Controller
-import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js";
-import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js";
-import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js";
+import { PALETTES, PRESETS, DEFAULT_LAYERS, DEFAULT_STYLE, createInitialState } from "../data/presets.js?v=1.5";
+import { renderDiagram, buildExportSvg, getShapeBounds } from "./renderer.js?v=1.5";
+import { exportSvg, exportPng, exportJson, importJson, copyText, getApaCitation, printPdf } from "./exporter.js?v=1.5";
 
 const STORAGE_KEY = "duoc_diagram_studio_v1_4";
 const MAX_HISTORY = 50;

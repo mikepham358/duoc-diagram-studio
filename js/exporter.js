@@ -1,5 +1,5 @@
 // Pure client-side export utilities (SVG, 300-DPI PNG, JSON, Clipboard, PDF Print)
-import { buildExportSvg } from "./renderer.js";
+import { buildExportSvg } from "./renderer.js?v=1.5";
 
 function sanitizeSlug(name) {
   return (name || "duoc_paradigm_v1_4")
