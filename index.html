@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ĐƯỢC Paradigm Studio — Interactive Diagram Editor (v1.4)</title>
+  <meta name="description" content="Open interactive vector diagram editor for the canonical ĐƯỢC Paradigm (v1.4). Customize labels, colors, layout, layers, and annotations; export 300-DPI PNG, SVG, JSON, and vector PDF." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar" aria-label="Studio toolbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">Đ</div>
+        <div class="brand-text">
+          <h1>ĐƯỢC Paradigm Studio</h1>
+          <span class="brand-sub">Interactive Vector Editor · v1.4</span>
+        </div>
+      </div>
+
+      <div class="toolbar-group presets-group">
+        <label class="sr-only" for="presetSelect">Preset</label>
+        <select id="presetSelect" class="control-select" title="Choose a diagram preset">
+          <option value="canonical_vi">Canonical v1.4 (Tiếng Việt)</option>
+          <option value="canonical_en">Canonical v1.4 (English)</option>
+          <option value="jec_ai">Adapter: K–12 AI Co-Governance (JEC)</option>
+          <option value="stem_socratic">Adapter: STEM &amp; Socratic AI</option>
+          <option value="efl_embodied">Adapter: Adult EFL / Embodied</option>
+          <option value="phd_core">Adapter: Ph.D. Capstone &amp; Policy</option>
+        </select>
+        <button id="btnReset" class="icon-btn" title="Khôi phục mặc định preset (Reset)">↺</button>
+      </div>
+
+      <div class="toolbar-group history-group">
+        <button id="btnUndo" class="icon-btn" title="Hoàn tác (Ctrl/⌘+Z)" disabled>↶</button>
+        <button id="btnRedo" class="icon-btn" title="Làm lại (Ctrl/⌘+Shift+Z)" disabled>↷</button>
+      </div>
+
+      <div class="toolbar-group zoom-group">
+        <button id="btnZoomOut" class="icon-btn" title="Thu nhỏ (−)">−</button>
+        <span id="zoomLabel" class="zoom-readout">Fit</span>
+        <button id="btnZoomIn" class="icon-btn" title="Phóng to (+)">+</button>
+        <button id="btnZoomFit" class="pill-btn" title="Vừa màn hình (0)">Fit</button>
+      </div>
+
+      <div class="toolbar-group export-group">
+        <div class="dropdown">
+          <button id="btnExportMenu" class="primary-btn" aria-haspopup="true" aria-expanded="false">
+            Xuất file ▾
+          </button>
+          <div id="exportDropdown" class="dropdown-menu hidden" role="menu">
+            <button data-export="png300" role="menuitem"><strong>PNG 300 DPI</strong><span>5280×3180 px · Nộp báo Q1/Q2</span></button>
+            <button data-export="png2x" role="menuitem"><strong>PNG 2×</strong><span>3520×2120 px · Slide / Web</span></button>
+            <button data-export="svg" role="menuitem"><strong>SVG Vector</strong><span>LaTeX / Overleaf / Illustrator</span></button>
+            <button data-export="pdf" role="menuitem"><strong>In / PDF Vector</strong><span>Mở hộp thoại Save as PDF</span></button>
+            <div class="menu-sep"></div>
+            <button data-export="copySvg" role="menuitem"><strong>Copy mã SVG</strong><span>Dán vào Figma / trình soạn thảo</span></button>
+            <button data-export="copyApa" role="menuitem"><strong>Copy trích dẫn APA 7</strong><span>Dùng cho bản thảo Scopus / Ph.D.</span></button>
+            <div class="menu-sep"></div>
+            <button data-export="saveJson" role="menuitem"><strong>Lưu cấu hình (.json)</strong><span>Chia sẻ / sao lưu trạng thái</span></button>
+            <button data-export="loadJson" role="menuitem"><strong>Mở cấu hình (.json)</strong><span>Khôi phục sơ đồ đã lưu</span></button>
+          </div>
+        </div>
+        <button id="btnTogglePanel" class="icon-btn" title="Ẩn / Hiện bảng công cụ">◫</button>
+      </div>
+    </header>
+
+    <input id="fileImportJson" type="file" accept=".json,application/json" class="hidden" />
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Interactive Canvas Stage -->
+      <section class="stage" id="stageContainer" aria-label="Interactive diagram canvas">
+        <div class="step-strip" aria-label="Progressive reveal presentation steps">
+          <span class="step-label">Trình chiếu:</span>
+          <button class="step-btn" data-step="1">1. Lõi ĐƯỢC</button>
+          <button class="step-btn" data-step="2">2. Chuyên gia</button>
+          <button class="step-btn" data-step="3">3. Người học</button>
+          <button class="step-btn" data-step="4">4. Ba hệ quả</button>
+          <button class="step-btn active" data-step="5">5. Toàn bộ</button>
+        </div>
+
+        <div class="viewport" id="viewport">
+          <div class="canvas-frame" id="canvasFrame">
+            <svg id="diagramSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1060" width="1760" height="1060" role="img" aria-label="ĐƯỢC Paradigm Diagram"></svg>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <span id="statusSelected">Nhấn vào bất kỳ khung nào để chỉnh · Kéo để di chuyển</span>
+          <span id="statusSaved">Tự động lưu cục bộ</span>
+        </footer>
+      </section>
+
+      <!-- Right Inspector Drawer -->
+      <aside class="inspector" id="inspectorPanel" aria-label="Diagram customization tools">
+        <nav class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-tab="content" role="tab">Nội dung</button>
+          <button class="tab-btn" data-tab="colors" role="tab">Màu sắc</button>
+          <button class="tab-btn" data-tab="layout" role="tab">Bố cục</button>
+          <button class="tab-btn" data-tab="layers" role="tab">Hiển thị</button>
+          <button class="tab-btn" data-tab="notes" role="tab">Ghi chú</button>
+        </nav>
+
+        <div class="tab-body">
+          <!-- TAB 1: CONTENT -->
+          <div class="tab-pane active" id="pane-content" role="tabpanel"></div>
+
+          <!-- TAB 2: COLORS -->
+          <div class="tab-pane" id="pane-colors" role="tabpanel"></div>
+
+          <!-- TAB 3: LAYOUT -->
+          <div class="tab-pane" id="pane-layout" role="tabpanel"></div>
+
+          <!-- TAB 4: LAYERS -->
+          <div class="tab-pane" id="pane-layers" role="tabpanel"></div>
+
+          <!-- TAB 5: ANNOTATIONS -->
+          <div class="tab-pane" id="pane-notes" role="tabpanel"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Pure native ES modules — zero build step, instant GitHub Pages -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
